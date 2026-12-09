@@ -1,0 +1,18 @@
+# Les environnements locaux du dépôt, supervisés par le daemon Multica.
+#
+# `multica env start dev` lance le serveur de développement Vite, garde son journal et
+# l'arrête au bout de son TTL. Il apparaît alors dans la barre latérale de l'issue.
+#
+# LE PORT VIENT DU DAEMON, PAS DE `vite.config.ts`. Multica réserve un bloc de dix ports
+# par environnement et le passe en `$MULTICA_PORT` ; on le lui repasse explicitement pour
+# que l'URL annoncée dans la barre latérale soit bien celle où le site écoute. Hors
+# Multica, `npm run dev` garde le défaut de Vite, 5173 (voir `vite.config.ts`).
+#
+# `--strictPort` : sans lui, un port déjà pris ferait silencieusement glisser Vite sur le
+# suivant, et l'URL affichée dans l'issue pointerait à côté. Mieux vaut un échec lisible.
+
+[environments.dev]
+label = "Console LWScout (Vite dev)"
+start = "npm run dev -- --port $MULTICA_PORT --strictPort"
+url = "http://localhost:$MULTICA_PORT"
+ttl = "24h"
