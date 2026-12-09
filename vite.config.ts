@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: { port: 5173 },
-  // GitHub Pages sert le site sous /lwscout-web/ ; en local la racine reste /.
-  base: process.env.GITHUB_ACTIONS ? '/lwscout-web/' : '/',
+  // Base RELATIVE : le meme build sert en local et sous GitHub Pages (/lwscout-web/).
+  // La navigation du site est en hash (#joueurs), aucun chemin absolu n'en depend.
+  base: './',
 })
