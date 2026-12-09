@@ -744,3 +744,425 @@ table.donnees tbody tr.notre .nom {
   flex-wrap: wrap;
   margin-bottom: 12px;
 }
+
+/* ════════════════════════════════════════════════════════════════════════════════
+   V2 — LES GESTES QUI MONTRENT CE QU'ILS DÉCLENCHERAIENT
+   ════════════════════════════════════════════════════════════════════════════════ */
+
+/* ── boutons : une action principale par écran, et elle se voit ──────────────── */
+
+.bouton.primaire {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--on-acc);
+  font-weight: 600;
+}
+
+.bouton.primaire:hover:not(:disabled) {
+  background: var(--acc-d);
+  border-color: var(--acc-d);
+  color: var(--on-acc);
+}
+
+.bouton.primaire:disabled {
+  background: var(--field);
+  border-color: var(--line);
+  color: var(--off);
+}
+
+/* Dans un tableau dense, un bouton de ligne reste discret : la donnée prime. */
+.bouton-ligne {
+  padding: 3px 9px;
+  font-size: 11.5px;
+}
+
+/*
+ * UN LIEN DANS UNE PHRASE EST UN BOUTON À PLAT. Il remplit un champ, il ne navigue
+ * nulle part : lui donner l'apparence d'un `<a>` promettrait une page qui n'existe pas.
+ */
+.lien {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--acc);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ── lignes d'aide sous un champ ─────────────────────────────────────────────── */
+
+.aide {
+  font-size: 11.5px;
+  color: var(--dim);
+  margin: 6px 0 0;
+  max-width: 62ch;
+  line-height: 1.5;
+}
+
+.aide code {
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.aide .ok {
+  color: var(--acc);
+  font-family: var(--mono);
+}
+
+.aide .ko {
+  color: var(--warn);
+  font-family: var(--mono);
+}
+
+/* ── cartes de réglages ──────────────────────────────────────────────────────── */
+
+.carte-titre {
+  font-size: 13px;
+  margin: 0 0 12px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+/*
+ * DEUX COLONNES, PAS QUATRE. `grille-cartes` sert des tuiles courtes ; les réglages
+ * portent des phrases, et une phrase dans 290 px se lit en escalier.
+ */
+.grille-reglages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 12px;
+  max-width: 1000px;
+}
+
+.saisie-uid {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+}
+
+/* ── l'indicateur d'alliance ─────────────────────────────────────────────────── */
+
+.indicateur {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: var(--r);
+  padding: 10px 12px;
+  background: var(--field);
+}
+
+.indicateur p {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.indicateur p.tertiaire {
+  font-size: 11px;
+}
+
+.indicateur-tete {
+  font-weight: 600;
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.indicateur.vert {
+  border-left-color: var(--acc);
+}
+
+.indicateur.vert .indicateur-tete {
+  color: var(--acc);
+}
+
+.indicateur.gris {
+  border-left-color: var(--off);
+}
+
+.indicateur.neutre {
+  border-left-color: var(--warn);
+}
+
+.indicateur.neutre .indicateur-tete {
+  color: var(--warn);
+}
+
+/* ── la boîte de partage : un parcours, pas un bouton ────────────────────────── */
+
+.voile {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(8, 10, 14, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.boite {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-carte);
+  padding: 16px 18px;
+  width: min(640px, 100%);
+  max-height: 86vh;
+  overflow: auto;
+}
+
+.boite-tete {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.boite-tete h2 {
+  font-size: 15px;
+  margin: 0;
+}
+
+.boite-pied {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+/*
+ * LE RÉCAPITULATIF EST EN MONOSPACE, et ce n'est pas un effet de style : ce qu'on relit
+ * avant d'envoyer, ce sont des paramètres et un JSON. Une fonte proportionnelle ferait
+ * passer `dest=alliance` et `dest=2312979772001524` pour la même longueur de promesse.
+ */
+.recap {
+  margin-top: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--field);
+  padding: 10px 12px;
+}
+
+.recap-titre {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--off);
+  margin-bottom: 8px;
+}
+
+.recap-ligne {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--txt);
+  overflow-wrap: anywhere;
+  margin-bottom: 4px;
+}
+
+.recap-ligne.attachement {
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.recap-cout {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--acc);
+  margin-top: 8px;
+}
+
+.recap-note {
+  font-size: 11px;
+  color: var(--warn);
+  margin-top: 6px;
+  line-height: 1.5;
+}
+
+/* ── la zone de journal, collée au bas de page ───────────────────────────────── */
+
+/*
+ * STICKY ET PAS FIXED. Collée en bas du cadre de vue tant qu'on défile, elle reprend sa
+ * place en fin de page : une barre `fixed` masquerait les dernières lignes d'un tableau,
+ * exactement celles qu'on vient chercher quand on défile jusqu'en bas.
+ */
+.zone-log {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+
+.zone-log-barre {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 7px 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+}
+
+.zone-log-bascule {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--txt);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.zone-log-bascule:hover {
+  color: var(--acc);
+}
+
+.zone-log-bascule .chevron {
+  color: var(--acc);
+  font-size: 10px;
+}
+
+.zone-log-compte {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--on-acc);
+  background: var(--acc-d);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+
+.zone-log-quoi {
+  font-size: 11px;
+  color: var(--off);
+}
+
+.zone-log-apercu {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 46ch;
+}
+
+.zone-log-corps {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 0 20px 12px;
+  max-height: 38vh;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+}
+
+.zone-log-attente {
+  font-size: 11.5px;
+  color: var(--dim);
+  max-width: 86ch;
+  line-height: 1.6;
+  margin: 12px 0 4px;
+}
+
+.zone-log-tronque {
+  font-size: 11px;
+  color: var(--warn);
+  margin: 10px 0 0;
+}
+
+.zone-log-liste {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.log-ligne {
+  padding: 5px 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.log-ligne:last-child {
+  border-bottom: 0;
+}
+
+.log-tete {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.log-heure {
+  color: var(--off);
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * L'ÉTIQUETTE EST SUR CHAQUE LIGNE, EN AMBRE. En tête de panneau, elle se perdrait au
+ * défilement ; sur la ligne, elle part avec elle quand on la copie ailleurs.
+ */
+.log-etiquette {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.log-geste {
+  color: var(--txt);
+}
+
+.log-refus {
+  color: var(--err);
+  font-weight: 700;
+}
+
+.log-requete {
+  color: var(--acc);
+  margin: 3px 0 0 92px;
+  overflow-wrap: anywhere;
+}
+
+.log-cout {
+  color: var(--dim);
+  margin: 3px 0 0 92px;
+}
+
+.log-note {
+  color: var(--off);
+  margin: 3px 0 0 92px;
+  font-family: var(--sans);
+  font-size: 11px;
+  line-height: 1.5;
+  max-width: 100ch;
+}
+
+.log-ligne.refus .log-note {
+  color: var(--warn);
+}
+
+@media (max-width: 760px) {
+  .log-requete,
+  .log-cout,
+  .log-note {
+    margin-left: 0;
+  }
+}
+
+/*
+ * UN GROUPE DE SEGMENTS DANS UN CHAMP HUGE SON CONTENU. Sans ça, il s'étire à la largeur
+ * du conteneur (`align-items: stretch` du `.champ`) et trois boutons de six lettres
+ * occupent la moitié d'une boîte de dialogue — un poids visuel que le choix ne mérite pas.
+ */
+.champ > .segments {
+  align-self: flex-start;
+}

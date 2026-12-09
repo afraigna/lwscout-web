@@ -25,10 +25,13 @@ import { useMemo, useState } from 'react'
 import { age, duree, etatBouclier, heureChute, LIBELLE_BOUCLIER, nombre, position, puissance } from '../data/format'
 import type { EtatBouclier } from '../data/format'
 import { useHorloge, useJoueurs } from '../data/hooks'
+import { requeteBoucliers } from '../moteur/requetes'
+import { useForgeFiltres } from '../moteur/useForgeFiltres'
 import { BoutonCopier } from '../ui/BoutonCopier'
 import { EnteteVue, Flux, Pilule, Vide } from '../ui/Briques'
 import type { Ton } from '../ui/Briques'
 import { contient } from '../ui/tableau'
+import type { Sens } from '../ui/tableau'
 
 const TON: Record<EtatBouclier, Ton> = {
   protege: 'vert',
@@ -44,8 +47,23 @@ export function VueBoucliers() {
   const flux = useJoueurs()
   const [portee, setPortee] = useState<Portee>('protegees')
   const [alliance, setAlliance] = useState('')
+  /**
+   * LE SENS DU TRI PAR HEURE DE CHUTE.
+   *
+   * Croissant par défaut : les premiers tombent les premiers, c'est la question qu'on pose
+   * à cet écran. Décroissant répond à l'autre, plus rare mais réelle : « qui est tranquille
+   * le plus longtemps ? ». Les heures inconnues restent en bas DANS LES DEUX SENS — elles
+   * ne sont ni plus tôt ni plus tard, elles sont hors du classement.
+   */
+  const [sensChute, setSensChute] = useState<Sens>('asc')
 
   const tous = flux.donnees
+  const royaumes = useMemo(
+    () => [...new Set(tous.map((j) => j.server))].sort((a, b) => a - b),
+    [tous],
+  )
+
+  useForgeFiltres('Boucliers', 'boucliers', requeteBoucliers({ royaumes, alliance, portee }))
 
   const lignes = useMemo(() => {
     const avecEtat = tous
@@ -56,15 +74,16 @@ export function VueBoucliers() {
     // l'écran, ce qui est le contraire de ce que le relevé dit.
     const retenues =
       portee === 'toutes' ? avecEtat : avecEtat.filter(({ etat }) => etat !== 'tombe')
+    const signe = sensChute === 'asc' ? 1 : -1
     return retenues.sort((a, b) => {
-      // Les heures connues d'abord, les plus proches en tête ; les inconnues en bas —
-      // elles ne sont ni plus tôt ni plus tard, elles sont hors du classement.
+      // Les heures connues d'abord ; les inconnues en bas — elles ne sont ni plus tôt ni
+      // plus tard, elles sont hors du classement, et le sens du tri n'y change rien.
       if (a.j.shield === null && b.j.shield === null) return a.j.name.localeCompare(b.j.name, 'fr')
       if (a.j.shield === null) return 1
       if (b.j.shield === null) return -1
-      return a.j.shield - b.j.shield
+      return signe * (a.j.shield - b.j.shield)
     })
-  }, [tous, portee, alliance, maintenant])
+  }, [tous, portee, alliance, sensChute, maintenant])
 
   const imminents = lignes.filter(({ etat }) => etat === 'imminent').length
 
@@ -163,7 +182,15 @@ export function VueBoucliers() {
                       <th className="num">QG</th>
                       <th className="num">Puissance</th>
                       <th>État</th>
-                      <th className="num">Chute</th>
+                      <th
+                        className="triable num"
+                        onClick={() => setSensChute(sensChute === 'asc' ? 'desc' : 'asc')}
+                        aria-sort={sensChute === 'asc' ? 'ascending' : 'descending'}
+                        title="Trier par heure de chute"
+                      >
+                        Chute
+                        <span className="fleche">{sensChute === 'asc' ? '▲' : '▼'}</span>
+                      </th>
                       <th className="num">Restant</th>
                       <th>Relevé</th>
                     </tr>

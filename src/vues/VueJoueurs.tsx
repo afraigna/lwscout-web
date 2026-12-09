@@ -15,6 +15,9 @@ import { useMemo, useState } from 'react'
 import { age, etatBouclier, heureChute, nombre, position, puissance } from '../data/format'
 import { useHorloge, useJoueurs } from '../data/hooks'
 import type { Joueur } from '../data'
+import { requeteRecherche } from '../moteur/requetes'
+import type { FiltreBouclier } from '../moteur/requetes'
+import { useForgeFiltres } from '../moteur/useForgeFiltres'
 import { BoutonCopier } from '../ui/BoutonCopier'
 import { EnteteVue, Flux, Vide } from '../ui/Briques'
 import { contient, trie, useTri } from '../ui/tableau'
@@ -30,6 +33,9 @@ export function VueJoueurs() {
   const [nom, setNom] = useState('')
   const [alliance, setAlliance] = useState('')
   const [royaume, setRoyaume] = useState('')
+  const [bouclier, setBouclier] = useState<FiltreBouclier>('tous')
+  const [heuresMax, setHeuresMax] = useState('')
+  const [niveauMin, setNiveauMin] = useState('')
 
   const tous = flux.donnees
   const royaumes = useMemo(
@@ -37,15 +43,44 @@ export function VueJoueurs() {
     [tous],
   )
 
+  // LA REQUÊTE QUE CES FILTRES FORGERAIENT, et son coût. Elle part au journal de bas de
+  // page à chaque changement — c'est le miroir de `/search`, pas une invention web.
+  const royaumesCibles = royaume === '' ? royaumes : [Number(royaume)]
+  useForgeFiltres(
+    'Joueurs',
+    'recherche',
+    requeteRecherche({ royaumes: royaumesCibles, nom, alliance, bouclier, heuresMax, niveauMin }),
+  )
+
   const retenus = useMemo(() => {
-    const filtres = tous.filter(
-      (j) =>
-        contient(j.name, nom) &&
-        // Le filtre d'alliance accepte le TAG parce que c'est ce qu'un humain tape. Il
-        // reste un filtre d'affichage : rien dans la console ne ROUTE sur un tag.
-        contient(j.tag, alliance) &&
-        (royaume === '' || String(j.server) === royaume),
-    )
+    const seuilH = Number(heuresMax)
+    const niveau = Number(niveauMin)
+    const filtres = tous.filter((j) => {
+      if (!contient(j.name, nom)) return false
+      // Le filtre d'alliance accepte le TAG parce que c'est ce qu'un humain tape. Il
+      // reste un filtre d'affichage : rien dans la console ne ROUTE sur un tag.
+      if (!contient(j.tag, alliance)) return false
+      if (royaume !== '' && String(j.server) !== royaume) return false
+      if (niveauMin && (j.level ?? 0) < niveau) return false
+
+      // ⚠️ « AVEC » N'EST PAS « PAS SANS ». Une base « protégée, heure inconnue » est bien
+      // protégée (`shielded: true`, `shield: null`) : elle est « avec bouclier », et elle
+      // n'est pas « sans ». Une base dont on ignore tout (`shielded: null`) n'est ni l'un
+      // ni l'autre, et les deux filtres l'écartent. Confondre les deux inconnues ferait
+      // apparaître des cibles qui n'en sont pas.
+      const etat = etatBouclier(j, maintenant)
+      if (bouclier === 'sans' && etat !== 'tombe') return false
+      if (bouclier === 'avec' && etat !== 'protege' && etat !== 'imminent') return false
+
+      // `shield=N` côté moteur : au plus N heures de bouclier restant. À l'écran, même
+      // règle, sur les seules bases dont l'heure de chute est connue.
+      if (heuresMax && bouclier !== 'sans') {
+        if (j.shield === null) return false
+        const resteH = (j.shield * 1000 - maintenant) / 3_600_000
+        if (resteH > seuilH) return false
+      }
+      return true
+    })
     const cle = (j: Joueur): string | number | null => {
       switch (tri.colonne) {
         case 'name':
@@ -67,10 +102,21 @@ export function VueJoueurs() {
       }
     }
     return trie(filtres, cle, tri.sens)
-  }, [tous, nom, alliance, royaume, tri.colonne, tri.sens])
+  }, [
+    tous,
+    nom,
+    alliance,
+    royaume,
+    bouclier,
+    heuresMax,
+    niveauMin,
+    maintenant,
+    tri.colonne,
+    tri.sens,
+  ])
 
   const sansPuissance = retenus.filter((j) => j.power === null).length
-  const filtre = Boolean(nom || alliance || royaume)
+  const filtre = Boolean(nom || alliance || royaume || bouclier !== 'tous' || heuresMax || niveauMin)
 
   const Th = ({ c, children, num }: { c: Col; children: string; num?: boolean }) => (
     <th
@@ -120,6 +166,59 @@ export function VueJoueurs() {
             ))}
           </select>
         </div>
+        <div className="champ">
+          <label>Bouclier</label>
+          <div className="segments" role="group" aria-label="Bouclier">
+            <button
+              type="button"
+              className="segment"
+              aria-pressed={bouclier === 'tous'}
+              onClick={() => setBouclier('tous')}
+            >
+              Tous
+            </button>
+            <button
+              type="button"
+              className="segment"
+              aria-pressed={bouclier === 'avec'}
+              onClick={() => setBouclier('avec')}
+            >
+              Avec
+            </button>
+            <button
+              type="button"
+              className="segment"
+              aria-pressed={bouclier === 'sans'}
+              onClick={() => setBouclier('sans')}
+            >
+              Sans
+            </button>
+          </div>
+        </div>
+        <div className="champ">
+          <label htmlFor="f-h">Tombe dans ≤</label>
+          <input
+            id="f-h"
+            inputMode="numeric"
+            style={{ width: 88, minWidth: 0 }}
+            // `shield=N` n'a pas de sens avec « Sans bouclier » : celui-ci EST `shield=0`.
+            disabled={bouclier === 'sans'}
+            value={bouclier === 'sans' ? '' : heuresMax}
+            onChange={(e) => setHeuresMax(e.target.value.replace(/\D/g, ''))}
+            placeholder="h"
+          />
+        </div>
+        <div className="champ">
+          <label htmlFor="f-lvl">QG mini</label>
+          <input
+            id="f-lvl"
+            inputMode="numeric"
+            style={{ width: 88, minWidth: 0 }}
+            value={niveauMin}
+            onChange={(e) => setNiveauMin(e.target.value.replace(/\D/g, ''))}
+            placeholder="niveau"
+          />
+        </div>
         {filtre && (
           <button
             type="button"
@@ -128,6 +227,9 @@ export function VueJoueurs() {
               setNom('')
               setAlliance('')
               setRoyaume('')
+              setBouclier('tous')
+              setHeuresMax('')
+              setNiveauMin('')
             }}
           >
             Tout afficher

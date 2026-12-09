@@ -10,26 +10,34 @@
  * résultat abouti — et il AFFICHE de quelle tâche il parle et de quand elle date, sinon
  * personne ne peut juger si ce qu'il regarde est encore vrai.
  *
- * ── LECTURE SEULE, ET PAS DE BOUTON DE PARTAGE ──────────────────────────────────────
+ * ── LE PARTAGE EST UN PARCOURS SIMULÉ, PAS UN BOUTON QUI ENVOIE ─────────────────────
  *
  * Partager une dorée, c'est poster dans le chat du jeu : une tâche `effect: "write"`.
- * Tant que les règles de sécurité Firestore ne sont pas écrites, la console n'écrit rien,
- * donc aucun bouton. Et le jour venu, ce ne sera pas un bouton de ligne : ce sera le flux
- * en deux temps — chercher, récapituler, envoyer. On n'affiche jamais un bouton inerte.
+ * Tant que les règles de sécurité Firestore ne sont pas écrites, la console n'écrit RIEN.
+ * Le bouton de ligne ouvre donc le parcours en deux temps — destination, récapitulatif,
+ * puis un « envoi » qui dépose une ligne `[SIMULATION]` dans le journal et rien d'autre.
+ * Il dit « simulation » en toutes lettres : un bouton qui a l'air d'envoyer et n'envoie
+ * pas est pire qu'un bouton absent.
+ *
+ * ⚠️ Le bouton n'apparaît QUE sur les dorées pillables. Sur une épuisée, il n'y a rien à
+ * partager : afficher un bouton grisé ferait chercher la raison du grisé.
  */
 
 import { useMemo, useState } from 'react'
 import { age, duree, nombre, position } from '../data/format'
-import { useHorloge, useResultatTaches, useTaches } from '../data/hooks'
+import { useBots, useHorloge, useResultatTaches, useTaches } from '../data/hooks'
 import type { LigneTacheSecrete } from '../data'
+import { requeteTaches } from '../moteur/requetes'
+import type { EtatTachesEcran } from '../moteur/requetes'
+import { useForgeFiltres } from '../moteur/useForgeFiltres'
+import { useUid } from '../reglages/uid'
 import { BoutonCopier } from '../ui/BoutonCopier'
 import { EnteteVue, Flux, Pilule, Vide } from '../ui/Briques'
+import { DialoguePartage } from '../ui/DialoguePartage'
 import { contient, trie, useTri } from '../ui/tableau'
 
 type Col = 'lvl' | 'owner' | 'pos' | 'end' | 'etat'
 const DESC_PAR_DEFAUT: readonly Col[] = ['lvl', 'end']
-
-type Portee = 'pillables' | 'toutes'
 
 /** L'état d'une dorée, dans le vocabulaire figé : pillable, épuisée, ou ni l'un ni l'autre. */
 function etatDoree(t: LigneTacheSecrete): { libelle: string; ton: 'vert' | 'gris' | 'ambre' } {
@@ -42,9 +50,15 @@ export function VueTachesSecretes() {
   const maintenant = useHorloge()
   const flux = useResultatTaches()
   const taches = useTaches()
+  const bots = useBots()
+  const { uid } = useUid()
   const tri = useTri<Col>('lvl', DESC_PAR_DEFAUT)
-  const [portee, setPortee] = useState<Portee>('pillables')
+  const [etat, setEtat] = useState<EtatTachesEcran>('pillables')
   const [proprio, setProprio] = useState('')
+  const [alliance, setAlliance] = useState('')
+  const [niveauMin, setNiveauMin] = useState('')
+  /** La dorée dont on ouvre le parcours de partage. `null` = aucune boîte à l'écran. */
+  const [aPartager, setAPartager] = useState<LigneTacheSecrete | null>(null)
 
   // Les chunks sont ordonnés par `seq` : l'ordre des chunks EST l'ordre des lignes.
   const toutes = useMemo<LigneTacheSecrete[]>(() => {
@@ -57,12 +71,30 @@ export function VueTachesSecretes() {
   const source = flux.donnees?.[0]
   const tacheSource = taches.donnees.find((t) => t.id === source?.taskId)
 
+  const royaumes = useMemo(
+    () => [...new Set(toutes.map((t) => t.server))].sort((a, b) => a - b),
+    [toutes],
+  )
+
+  useForgeFiltres(
+    'Tâches secrètes',
+    'relevé des dorées',
+    requeteTaches({ royaumes, etat, proprio: proprio || alliance, niveauMin }),
+  )
+
   const retenues = useMemo(() => {
-    const filtrees = toutes.filter(
-      (t) =>
-        (portee === 'toutes' || t.pillable) &&
-        (contient(t.owner_name, proprio) || contient(t.abbr, proprio)),
-    )
+    const niveau = Number(niveauMin)
+    const filtrees = toutes.filter((t) => {
+      // « Épuisée » N'EST PAS « pas pillable ». Le champ `exhausted` dit que la tâche a
+      // été vidée ; une dorée peut n'être ni pillable ni épuisée (elle tourne encore).
+      // Les trois états restent distincts, comme dans le vocabulaire du projet.
+      if (etat === 'pillables' && !t.pillable) return false
+      if (etat === 'epuisees' && !t.exhausted) return false
+      if (!contient(t.owner_name, proprio)) return false
+      if (!contient(t.abbr, alliance)) return false
+      if (niveauMin && t.lvl < niveau) return false
+      return true
+    })
     const cle = (t: LigneTacheSecrete): string | number | null => {
       switch (tri.colonne) {
         case 'lvl':
@@ -78,7 +110,7 @@ export function VueTachesSecretes() {
       }
     }
     return trie(filtrees, cle, tri.sens)
-  }, [toutes, portee, proprio, tri.colonne, tri.sens])
+  }, [toutes, etat, proprio, alliance, niveauMin, tri.colonne, tri.sens])
 
   const Th = ({ c, children, num }: { c: Col; children: string; num?: boolean }) => (
     <th
@@ -99,20 +131,28 @@ export function VueTachesSecretes() {
       />
 
       <div className="barre-filtres">
-        <div className="segments" role="group" aria-label="Portée">
+        <div className="segments" role="group" aria-label="État">
           <button
             type="button"
             className="segment"
-            aria-pressed={portee === 'pillables'}
-            onClick={() => setPortee('pillables')}
+            aria-pressed={etat === 'pillables'}
+            onClick={() => setEtat('pillables')}
           >
             Pillables
           </button>
           <button
             type="button"
             className="segment"
-            aria-pressed={portee === 'toutes'}
-            onClick={() => setPortee('toutes')}
+            aria-pressed={etat === 'epuisees'}
+            onClick={() => setEtat('epuisees')}
+          >
+            Épuisées
+          </button>
+          <button
+            type="button"
+            className="segment"
+            aria-pressed={etat === 'toutes'}
+            onClick={() => setEtat('toutes')}
           >
             Toutes
           </button>
@@ -123,7 +163,27 @@ export function VueTachesSecretes() {
             id="t-prop"
             value={proprio}
             onChange={(e) => setProprio(e.target.value)}
-            placeholder="nom ou tag"
+            placeholder="nom du joueur"
+          />
+        </div>
+        <div className="champ">
+          <label htmlFor="t-all">Alliance du propriétaire</label>
+          <input
+            id="t-all"
+            value={alliance}
+            onChange={(e) => setAlliance(e.target.value)}
+            placeholder="tag, sous-chaîne"
+          />
+        </div>
+        <div className="champ">
+          <label htmlFor="t-lvl">Niveau mini</label>
+          <input
+            id="t-lvl"
+            inputMode="numeric"
+            style={{ width: 88, minWidth: 0 }}
+            value={niveauMin}
+            onChange={(e) => setNiveauMin(e.target.value.replace(/\D/g, ''))}
+            placeholder="niveau"
           />
         </div>
         <div className="pousse">
@@ -165,11 +225,19 @@ export function VueTachesSecretes() {
             return (
               <Vide
                 ton="ambre"
-                titre={portee === 'pillables' ? 'Aucune dorée pillable' : 'Aucune tâche ne correspond'}
+                titre={
+                  etat === 'pillables'
+                    ? 'Aucune dorée pillable'
+                    : etat === 'epuisees'
+                      ? 'Aucune dorée épuisée'
+                      : 'Aucune tâche ne correspond'
+                }
                 quoi={
-                  portee === 'pillables'
+                  etat === 'pillables'
                     ? `Le relevé compte ${nombre(toutes.length)} dorée(s) étoilée(s), mais aucune n’est pillable en ce moment.\nBascule sur « Toutes » pour voir les épuisées et les autres.`
-                    : `Le relevé compte ${nombre(toutes.length)} dorée(s), mais aucune ne passe le filtre de propriétaire.`
+                    : etat === 'epuisees'
+                      ? `Le relevé compte ${nombre(toutes.length)} dorée(s), mais aucune n’est épuisée.\n« Épuisée » est un filtre d’écran : \`/tasks\` ne connaît que \`state=pillable|all\`.`
+                      : `Le relevé compte ${nombre(toutes.length)} dorée(s), mais aucune ne passe les filtres posés.`
                 }
               />
             )
@@ -193,6 +261,7 @@ export function VueTachesSecretes() {
                       <Th c="end" num>
                         Terminée
                       </Th>
+                      <th>Partage</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -220,6 +289,21 @@ export function VueTachesSecretes() {
                           <td className="num secondaire">
                             {t.end ? `il y a ${duree(maintenant - t.end * 1000)}` : <span className="tertiaire">inconnue</span>}
                           </td>
+                          <td>
+                            {/*
+                              RIEN SUR UNE DORÉE NON PILLABLE. Il n'y a pas de partage à
+                              proposer, et un bouton grisé ferait chercher la raison du grisé.
+                            */}
+                            {t.pillable && (
+                              <button
+                                type="button"
+                                className="bouton bouton-ligne"
+                                onClick={() => setAPartager(t)}
+                              >
+                                Partager <span className="tertiaire">(simulation)</span>
+                              </button>
+                            )}
+                          </td>
                         </tr>
                       )
                     })}
@@ -239,11 +323,25 @@ export function VueTachesSecretes() {
                     {tacheSource && <> · {tacheSource.command}</>}
                   </span>
                 )}
+                <span>
+                  « Partager » ouvre un récapitulatif et n’envoie rien : la console est en
+                  lecture seule tant que les règles de sécurité Firestore ne sont pas écrites.
+                </span>
               </div>
             </>
           )
         }}
       </Flux>
+
+      {aPartager && (
+        <DialoguePartage
+          tache={aPartager}
+          bots={bots.donnees}
+          maintenant={maintenant}
+          uidMemorise={uid}
+          onFerme={() => setAPartager(null)}
+        />
+      )}
     </>
   )
 }

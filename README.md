@@ -3,10 +3,16 @@
 Console web de LWScout — l'affichage des données du bot (joueurs, boucliers, tâches secrètes,
 scores VS).
 
-**État v1 : affichage seul, FAKE DATA.** Aucun branchement Firebase/API pour l'instant — mais la
-fake data est MOULÉE sur le contrat Firestore du projet principal
+**État v2 : console simulée, FAKE DATA.** Aucun branchement Firebase/API, aucun appel réseau —
+mais la fake data est MOULÉE sur le contrat Firestore du projet principal
 (`lwscout-api/firebase/SCHEMA.md`, source unique) : brancher le réel plus tard doit être un
 changement de source de données, pas une réécriture.
+
+Ce qui change avec la v2 : **chaque geste montre ce qu'il déclencherait.** Les filtres forgent la
+requête du contrat moteur réel (`/search`, `/tasks`, `/hunt`), le **journal de bas de page**
+l'écrit avec son coût en requêtes de jeu, le partage d'une dorée suit le parcours en deux temps,
+et les réglages portent l'UID du joueur avec son indicateur d'alliance. Tout porte l'étiquette
+`[SIMULATION]` : rien ne part.
 
 Direction artistique : skill `lwscout-design-system` (partagée APK + web React).
 
@@ -59,10 +65,32 @@ src/
     index.ts        LE CHOIX de l'implémentation — une ligne
     hooks.ts        `useJoueurs`, `useBots`, `useTaches`, `useSuiviVs`, `useHorloge`
     format.ts       les formats d'affichage et les états sémantiques
-  ui/             briques partagées : pilules, états vides expliqués, tri, copie TSV
-  vues/           les cinq écrans
+  moteur/         LA FORGE. Ce qu'un geste d'écran déclencherait sur le daemon — rien n'est envoyé.
+    requetes.ts     `/search`, `/tasks`, `/hunt` et le partage, paramètre pour paramètre,
+                    avec le COÛT en requêtes de jeu et ce que le moteur ne porte PAS
+    journal.ts      le magasin des lignes de journal (`[SIMULATION]`)
+    useForgeFiltres.ts  dépose une ligne quand les filtres d'une vue changent
+  reglages/
+    uid.ts          l'UID du joueur : validation 16 chiffres, mémoire locale, indicateur d'alliance
+  ui/             briques partagées : pilules, états vides expliqués, tri, copie TSV,
+                  zone de journal, boîte de partage
+  vues/           les sept écrans
   theme.css       la charte — palette reprise telle quelle de l'APK
 ```
+
+### Le journal des requêtes
+
+Panneau persistant en bas de page, repliable. Chaque changement de filtre et chaque action y
+dépose la requête telle qu'elle partirait, son coût chiffré, et **ce que l'écran fait que le
+moteur ne porte pas** (un filtre sans paramètre, un partage ciblé sans `only=`). Les refus
+s'y écrivent aussi — le garde-fou CANA-33, un UID invalide, un privé sans destinataire.
+
+Les coûts sont MESURÉS dans `lwscout-api/interceptor/daemon.py`, pas estimés : `_scan_once()`
+= une injection `world.get.block` par royaume, `inject_alrank()` = une `al.rank` par alliance,
+`/hunt` n'en charge aucune.
+
+C'est la **spécification vivante du futur branchement** : ce qui s'écrit dans ce panneau est ce
+qu'il faudra envoyer.
 
 ### Brancher Firebase, plus tard
 
@@ -80,8 +108,13 @@ Rien d'autre ne change : aucun fichier de `src/vues/` ni de `src/ui/` ne connaî
 
 ## Ce que le site ne fait pas, et pourquoi
 
-- **Il n'écrit rien.** Écrire dans `tasks` déclenche une action réelle dans le jeu. Aucun bouton
-  « envoyer » ni « partager » en v1.
-- **Le jour où une écriture arrivera**, elle suivra le flux en deux temps — *chercher,
-  récapituler, envoyer* — jamais un simple bouton.
-- **Aucune authentification en v1** : elle viendra avec les règles de sécurité, pas avant.
+- **Il n'écrit rien, et il n'appelle rien.** Écrire dans `tasks` déclenche une action réelle dans
+  le jeu. Le bouton « Partager » d'une dorée ouvre un parcours qui s'arrête à une ligne de
+  journal `[SIMULATION]` — et il le dit en toutes lettres, sur le bouton comme dans la boîte.
+- **Le flux en deux temps est déjà là** — *destination, récapitulatif, envoi* — parce qu'il est
+  plus facile de le tenir dès le début que de l'ajouter après coup.
+- **Un refus ne se replie jamais.** Privé sans UID valide = refus affiché, pas un basculement
+  silencieux vers l'alliance : un message d'alliance est lu par des tiers et ne se rattrape pas.
+- **L'UID des réglages identifie et cible ; il ne signe pas.** L'expéditeur d'un message reste le
+  compte de la connexion du bot. Il est mémorisé dans `localStorage`, pas dans Firestore.
+- **Aucune authentification en v2** : elle viendra avec les règles de sécurité, pas avant.

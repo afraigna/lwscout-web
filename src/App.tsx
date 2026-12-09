@@ -13,9 +13,12 @@ import { useEffect, useState } from 'react'
 import { source } from './data'
 import { useBots, useHorloge, useJoueurs } from './data/hooks'
 import { etatBouclier, SEUIL_HORS_LIGNE_MS } from './data/format'
+import { ZoneLog } from './ui/ZoneLog'
 import { VueBoucliers } from './vues/VueBoucliers'
 import { VueBots } from './vues/VueBots'
+import { VueChasse } from './vues/VueChasse'
 import { VueJoueurs } from './vues/VueJoueurs'
+import { VueReglages } from './vues/VueReglages'
 import { VueSuiviVs } from './vues/VueSuiviVs'
 import { VueTachesSecretes } from './vues/VueTachesSecretes'
 
@@ -23,8 +26,10 @@ const VUES = [
   { cle: 'bot', titre: 'État du bot', rendu: VueBots },
   { cle: 'joueurs', titre: 'Joueurs', rendu: VueJoueurs },
   { cle: 'boucliers', titre: 'Boucliers', rendu: VueBoucliers },
+  { cle: 'chasse', titre: 'Chasse', rendu: VueChasse },
   { cle: 'taches', titre: 'Tâches secrètes', rendu: VueTachesSecretes },
   { cle: 'vs', titre: 'Suivi VS', rendu: VueSuiviVs },
+  { cle: 'reglages', titre: 'Réglages', rendu: VueReglages },
 ] as const
 
 type Cle = (typeof VUES)[number]['cle']
@@ -84,6 +89,13 @@ export function App() {
       <main className="contenu">
         <Vue />
       </main>
+      {/*
+        LE JOURNAL EST HORS DES VUES, ET IL LE RESTE.
+        Changer d'onglet ne doit pas effacer ce qu'on vient de lire : la question « combien
+        ce filtre coûte-t-il ? » se compare d'un écran à l'autre. Il vit donc au niveau de
+        l'ossature, comme le bandeau de provenance, et il est repliable mais pas fermable.
+      */}
+      <ZoneLog />
     </div>
   )
 }
