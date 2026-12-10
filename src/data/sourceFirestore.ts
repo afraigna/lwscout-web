@@ -23,10 +23,18 @@
  * ── LECTURE SEULE, ET VÉRIFIABLE D'UN COUP D'ŒIL ────────────────────────────────────
  *
  * Ce fichier n'importe NI `setDoc`, NI `addDoc`, NI `updateDoc`, NI `deleteDoc`, NI
- * `writeBatch`, NI `runTransaction`. Écrire dans `tasks` déclenche une action réelle dans
- * le jeu : tant que les règles de sécurité ne sont pas déployées et validées, la console
- * lit, et c'est tout. La liste d'imports ci-dessous est la preuve, et elle se relit en
- * trois secondes.
+ * `writeBatch`, NI `runTransaction`. La liste d'imports ci-dessous est la preuve, et elle
+ * se relit en trois secondes.
+ *
+ * ⚠️ Depuis CANA-62, la console SAIT écrire — mais pas ici. La création d'une tâche de
+ * lecture vit dans `fileAttente.ts`, seule et à part, précisément pour que cette preuve-là
+ * reste vraie : la SOURCE de données ne peut rien écrire, quoi qu'on branche dessus.
+ *
+ * ── RIEN NE SE LIT SANS JETON ───────────────────────────────────────────────────────
+ *
+ * Les règles déployées ouvrent les trois collections à `connecte()`. Chaque abonnement
+ * attend donc la connexion anonyme (`auth.ts`) avant d'ouvrir son `onSnapshot` — voir
+ * `ouvreApresConnexion`.
  *
  * ── UN SEUL `onSnapshot` PAR FLUX, QUEL QUE SOIT LE NOMBRE D'ÉCRANS ─────────────────
  *
@@ -46,6 +54,7 @@ import {
   type Query,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore'
+import { assureConnexion } from './auth'
 import { firestore, projetFirebase } from './firebase'
 import { ETIQUETTE_LIVE, journalise } from '../moteur/journal'
 import type { Desabonnement, Ecoute, Etat, SourceDonnees } from './source'
@@ -74,8 +83,14 @@ import type {
  * On lit donc les plus FRAÎCHES — c'est le tri qui a du sens pour une console de terrain —
  * et le journal note le plafond à chaque abonnement. Une coupe qui ne se dit pas se lit
  * « voilà tout ce qu'il y a », et c'est faux.
+ *
+ * ⚠️ 500 N'EST PAS UN CHIFFRE ROND CHOISI AU HASARD : c'est le plafond que les RÈGLES
+ * imposent. `firestore.rules` écrit `allow list: if connecte() && request.query.limit <= 500`
+ * — une requête qui demande davantage n'est pas tronquée, elle est REFUSÉE
+ * (`permission-denied`). Changer ce nombre sans changer la règle casse la lecture des
+ * joueurs, et le message d'erreur ne dirait pas pourquoi.
  */
-export const PLAFOND_JOUEURS = 1000
+export const PLAFOND_JOUEURS = 500
 /** La file de commandes, les plus récentes d'abord. */
 export const PLAFOND_TACHES = 200
 /** Combien de tâches terminées on examine pour trouver la dernière `verb: "tasks"`. */
@@ -279,6 +294,52 @@ interface Flux<T> {
 }
 
 /**
+ * OUVRE L'ÉCOUTE, MAIS SEULEMENT UNE FOIS LE JETON OBTENU.
+ *
+ * `firestore.rules` ouvre `tasks`, `bots` et `players` à `connecte()` — sans jeton, chaque
+ * flux reviendrait en `permission-denied`, et on chercherait la panne dans les règles. La
+ * connexion anonyme est donc une CONDITION de l'abonnement, pas une étape parallèle.
+ *
+ * Un `assureConnexion()` déjà abouti rend sa promesse immédiatement : cinq flux qui
+ * s'abonnent en même temps n'ouvrent pas cinq connexions. Et se désabonner avant que la
+ * connexion n'aboutisse n'ouvre jamais l'écoute — sans ce garde, une bascule Live → Démo
+ * rapide laisserait un `onSnapshot` orphelin, qui facture.
+ */
+function ouvreApresConnexion<T>(flux: Flux<T>, pousse: (etat: Etat<T>) => void): Desabonnement {
+  let coupee = false
+  let couper: Desabonnement | null = null
+
+  assureConnexion().then(
+    () => {
+      if (coupee) return
+      try {
+        couper = flux.ouvre(pousse)
+      } catch (e) {
+        // Config absente, SDK qui refuse de démarrer : ça se dit à l'écran, ça ne jette
+        // pas dans un `useEffect` où plus personne ne le rattrape.
+        pousse({ statut: 'erreur', donnees: flux.vide, erreur: expliqueErreur(e) })
+      }
+    },
+    (e: unknown) => {
+      if (coupee) return
+      // Le message d'`auth.ts` porte déjà le code et la marche à suivre — le fournisseur
+      // anonyme désactivé, c'est ici qu'on le lit.
+      pousse({
+        statut: 'erreur',
+        donnees: flux.vide,
+        erreur: e instanceof Error ? e.message : String(e),
+      })
+    },
+  )
+
+  return () => {
+    coupee = true
+    couper?.()
+    couper = null
+  }
+}
+
+/**
  * MUTUALISE UN FLUX : une écoute Firestore, N abonnés.
  *
  * Le premier abonné ouvre, les suivants reçoivent le dernier état connu immédiatement
@@ -310,13 +371,7 @@ function partage<T>(flux: Flux<T>): (ecoute: Ecoute<T>) => Desabonnement {
         lignes: [`onSnapshot(${flux.nom})`],
         notes: flux.notes,
       })
-      try {
-        couper = flux.ouvre(pousse)
-      } catch (e) {
-        // Config absente, SDK qui refuse de démarrer : ça se dit à l'écran, ça ne jette
-        // pas dans un `useEffect` où plus personne ne le rattrape.
-        pousse({ statut: 'erreur', donnees: flux.vide, erreur: expliqueErreur(e) })
-      }
+      couper = ouvreApresConnexion(flux, pousse)
     } else {
       ecoute(dernier)
     }
@@ -521,9 +576,10 @@ const suiviVs = (ecoute: Ecoute<ContratVs | null>): Desabonnement => {
 export const sourceFirestore: SourceDonnees = {
   nom: 'firestore',
   provenance:
-    'Lecture directe du projet Firestore en abonnement temps réel (onSnapshot). ' +
-    'Ce qui est affiché est ce que les bots ont écrit — la fraîcheur de chaque ligne est ' +
-    'celle de son `updatedAt`. Lecture seule : la console n’écrit jamais dans `tasks`.',
+    'Lecture directe du projet Firestore en abonnement temps réel (onSnapshot), après ' +
+    'connexion anonyme. Ce qui est affiché est ce que les bots ont écrit — la fraîcheur de ' +
+    'chaque ligne est celle de son `updatedAt`. Cette source ne porte aucune écriture : ' +
+    'les tâches de lecture partent par `fileAttente.ts`, et le partage reste simulé.',
   lectureSeule: true,
 
   joueurs,

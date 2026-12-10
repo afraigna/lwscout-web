@@ -25,13 +25,20 @@ import { useMemo, useState } from 'react'
 import { age, duree, etatBouclier, heureChute, LIBELLE_BOUCLIER, nombre, position, puissance } from '../data/format'
 import type { EtatBouclier } from '../data/format'
 import { useHorloge, useJoueurs } from '../data/hooks'
+import type { Etat, Joueur } from '../data'
+import { useResultatJoueurs } from '../moteur/file'
 import { requeteBoucliers } from '../moteur/requetes'
 import { useForgeFiltres } from '../moteur/useForgeFiltres'
 import { BoutonCopier } from '../ui/BoutonCopier'
 import { EnteteVue, Flux, Pilule, Vide } from '../ui/Briques'
 import type { Ton } from '../ui/Briques'
+import { LanceurTache } from '../ui/LanceurTache'
+import { BandeauProvenance, SuiviFile } from '../ui/SuiviFile'
 import { contient } from '../ui/tableau'
 import type { Sens } from '../ui/tableau'
+
+/** Le nom de cette vue, tel que le journal et le suivi de file la nomment. */
+const VUE = 'Boucliers'
 
 const TON: Record<EtatBouclier, Ton> = {
   protege: 'vert',
@@ -57,13 +64,20 @@ export function VueBoucliers() {
    */
   const [sensChute, setSensChute] = useState<Sens>('asc')
 
-  const tous = flux.donnees
+  // Le résultat de MA tâche prend la place de `players` tant qu'il est là — voir
+  // `useResultatJoueurs` et le bandeau de provenance.
+  const { lot, joueurs: resultat, ecartees } = useResultatJoueurs(VUE)
+  const tous = resultat ?? flux.donnees
+  const etatAffiche: Etat<Joueur[]> =
+    resultat !== null ? { statut: 'pret', donnees: resultat, recuA: lot?.demandeA } : flux
+
   const royaumes = useMemo(
     () => [...new Set(tous.map((j) => j.server))].sort((a, b) => a - b),
     [tous],
   )
 
-  useForgeFiltres('Boucliers', 'boucliers', requeteBoucliers({ royaumes, alliance, portee }))
+  const forge = requeteBoucliers({ royaumes, alliance, portee })
+  useForgeFiltres(VUE, 'boucliers', forge)
 
   const lignes = useMemo(() => {
     const avecEtat = tous
@@ -123,6 +137,12 @@ export function VueBoucliers() {
           />
         </div>
         <div className="pousse">
+          {/*
+            `/search` SANS `shield=` : cet écran TRIE un relevé, il ne demande pas au moteur
+            de filtrer. Ajouter `shield=N` à la tâche changerait la commande demandée pour un
+            geste d'affichage, et le relevé rendu ne serait plus celui qu'on croit lire.
+          */}
+          <LanceurTache vue={VUE} verbe="search" forge={forge} libelle="Relever les boucliers" />
           <BoutonCopier
             quoi="bouclier"
             entetes={['uid', 'nom', 'tag', 'royaume', 'x', 'y', 'niveau', 'puissance', 'etat', 'chute_epoch_s', 'chute_iso']}
@@ -143,10 +163,21 @@ export function VueBoucliers() {
         </div>
       </div>
 
-      <Flux etat={flux} quoi="Lecture des boucliers...">
+      <SuiviFile vue={VUE} />
+
+      <Flux etat={etatAffiche} quoi="Lecture des boucliers...">
         {(tousJoueurs) => {
           if (tousJoueurs.length === 0) {
-            return (
+            return resultat !== null ? (
+              <Vide
+                ton="ambre"
+                titre="Le relevé n’a rien rapporté"
+                quoi={
+                  'La tâche a abouti et son résultat est vide : le royaume scanné n’a rendu ' +
+                  'aucune base pour ces paramètres.\nCe n’est pas un échec.'
+                }
+              />
+            ) : (
               <Vide
                 titre="Aucune base relevée"
                 quoi={
@@ -171,6 +202,15 @@ export function VueBoucliers() {
           }
           return (
             <>
+              {resultat !== null && lot && (
+                <BandeauProvenance
+                  lot={lot}
+                  vue={VUE}
+                  lignes={resultat.length}
+                  ecartees={ecartees}
+                  maintenant={maintenant}
+                />
+              )}
               <div className="cadre-tableau">
                 <table className="donnees">
                   <thead>

@@ -26,7 +26,13 @@
  */
 
 import { useState } from 'react'
-import { ETIQUETTE_LIVE, PLAFOND_JOURNAL, useJournal, videJournal } from '../moteur/journal'
+import {
+  ETIQUETTE_FILE,
+  ETIQUETTE_LIVE,
+  PLAFOND_JOURNAL,
+  useJournal,
+  videJournal,
+} from '../moteur/journal'
 import type { LigneJournal } from '../moteur/journal'
 
 const HEURE = new Intl.DateTimeFormat('fr-FR', {
@@ -56,7 +62,7 @@ export function ZoneLog() {
         </button>
         <span className="zone-log-compte">{lignes.length}</span>
         <span className="zone-log-quoi">
-          Ce qu’un geste déclencherait sur le daemon — rien n’est envoyé.
+          Ce qu’un geste déclenche, ou déclencherait — l’étiquette de chaque ligne le dit.
         </span>
         {!ouvert && derniere && (
           <span className="zone-log-apercu" title={derniere.lignes.join('\n')}>
@@ -77,7 +83,9 @@ export function ZoneLog() {
             <p className="zone-log-attente">
               Rien pour l’instant. Change un filtre, ouvre un partage ou enregistre ton UID :
               la requête qui serait forgée s’écrira ici, au format du contrat moteur réel
-              (`/search`, `/tasks`, `/hunt`), avec son coût en requêtes de jeu.
+              (`/search`, `/tasks`, `/hunt`), avec son coût en requêtes de jeu. Une ligne{' '}
+              <code>[FILE]</code>, elle, est une tâche RÉELLEMENT créée — elle se met à jour
+              jusqu’à son résultat.
             </p>
           ) : (
             <ol className="zone-log-liste">
@@ -110,7 +118,13 @@ function Ligne({ l }: { l: LigneJournal }) {
           Une étiquette commune en en-tête les confondrait — et c'est exactement la
           confusion que ce panneau existe pour empêcher.
         */}
-        <span className={`log-etiquette${l.etiquette === ETIQUETTE_LIVE ? ' live' : ''}`}>
+        <span
+          className={
+            'log-etiquette' +
+            (l.etiquette === ETIQUETTE_LIVE ? ' live' : '') +
+            (l.etiquette === ETIQUETTE_FILE ? ' file' : '')
+          }
+        >
           [{l.etiquette}]
         </span>
         <span className="log-geste">

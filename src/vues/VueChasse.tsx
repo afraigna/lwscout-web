@@ -25,13 +25,19 @@
 import { useMemo, useState } from 'react'
 import { age, etatBouclier, nombre, position, puissance } from '../data/format'
 import { useBots, useHorloge, useJoueurs } from '../data/hooks'
-import type { Joueur } from '../data'
+import type { Etat, Joueur } from '../data'
+import { useResultatJoueurs } from '../moteur/file'
 import { requeteChasse } from '../moteur/requetes'
 import { useForgeFiltres } from '../moteur/useForgeFiltres'
 import { BoutonCopier } from '../ui/BoutonCopier'
 import { EnteteVue, Flux, Vide } from '../ui/Briques'
+import { LanceurTache } from '../ui/LanceurTache'
+import { BandeauProvenance, SuiviFile } from '../ui/SuiviFile'
 import { contient, trie, useTri } from '../ui/tableau'
 import { choisisExpediteur } from '../ui/DialoguePartage'
+
+/** Le nom de cette vue, tel que le journal et le suivi de file la nomment. */
+const VUE = 'Chasse'
 
 type Col = 'name' | 'tag' | 'server' | 'pos' | 'level' | 'power' | 'updatedAt'
 const DESC_PAR_DEFAUT: readonly Col[] = ['level', 'power', 'updatedAt']
@@ -46,7 +52,17 @@ export function VueChasse() {
   const [max, setMax] = useState('')
   const [royaumesExclus, setRoyaumesExclus] = useState<number[]>([])
 
-  const tous = flux.donnees
+  /*
+    LE RÉSULTAT D'UNE CHASSE SE PEINT DANS CE TABLEAU, et c'est là que le choix de
+    `resultat.ts` prend tout son sens : `q_hunt` écarte toute base dont le bouclier est
+    encore actif, donc une ligne de résultat EST un constat « sans bouclier ». Sans cette
+    traduction, le filtre `etatBouclier === 'tombe'` ci-dessous n'en retiendrait aucune.
+  */
+  const { lot, joueurs: resultat, ecartees } = useResultatJoueurs(VUE)
+  const tous = resultat ?? flux.donnees
+  const etatAffiche: Etat<Joueur[]> =
+    resultat !== null ? { statut: 'pret', donnees: resultat, recuA: lot?.demandeA } : flux
+
   const royaumes = useMemo(
     () => [...new Set(tous.map((j) => j.server))].sort((a, b) => a - b),
     [tous],
@@ -54,7 +70,7 @@ export function VueChasse() {
   const royaumesRetenus = royaumes.filter((r) => !royaumesExclus.includes(r))
 
   const forge = requeteChasse({ royaumes: royaumesRetenus, alliance, joueur, max })
-  useForgeFiltres('Chasse', 'chasse', forge)
+  useForgeFiltres(VUE, 'chasse', forge)
 
   const filtreVide = !alliance.trim() && !joueur.trim()
 
@@ -163,6 +179,13 @@ export function VueChasse() {
           </div>
         </div>
         <div className="pousse">
+          {/*
+            LE GARDE-FOU CANA-33 TIENT JUSQU'ICI. Le bouton reste cliquable — un bouton grisé
+            prévient sans expliquer — mais `requeteChasse` rend un REFUS sans alliance ni
+            joueur, et le récapitulatif l'affiche au lieu d'un document. Rien n'entre dans la
+            file, et le motif est écrit.
+          */}
+          <LanceurTache vue={VUE} verbe="hunt" forge={forge} libelle="Lancer la chasse" />
           <BoutonCopier
             quoi="cible"
             entetes={['uid', 'nom', 'tag', 'royaume', 'x', 'y', 'niveau', 'puissance', 'vu_a_iso']}
@@ -190,16 +213,28 @@ export function VueChasse() {
         </div>
       )}
 
-      <Flux etat={flux} quoi="Lecture des bases sans bouclier...">
+      <SuiviFile vue={VUE} />
+
+      <Flux etat={etatAffiche} quoi="Lecture des bases sans bouclier...">
         {(tousJoueurs) => {
           if (filtreVide) return null
           if (tousJoueurs.length === 0) {
-            return (
+            return resultat !== null ? (
+              <Vide
+                ton="ambre"
+                titre="La chasse n’a rien rapporté"
+                quoi={
+                  'La tâche a abouti et son résultat est vide : aucune base sans bouclier ne ' +
+                  'correspond aux filtres envoyés au daemon.\nCe n’est pas un échec — c’est une réponse.'
+                }
+              />
+            ) : (
               <Vide
                 titre="Aucune base relevée"
                 quoi={
                   'La collection `players` est vide : aucun scan n’a encore abouti.\n' +
-                  'La chasse lit les relevés de joueurs — elle ne déclenche aucun scan depuis la console.'
+                  'Lance une chasse avec le bouton ci-dessus — en Live, elle entre dans la file et ' +
+                  'un bot ira scanner les royaumes.'
                 }
               />
             )
@@ -219,6 +254,15 @@ export function VueChasse() {
           }
           return (
             <>
+              {resultat !== null && lot && (
+                <BandeauProvenance
+                  lot={lot}
+                  vue={VUE}
+                  lignes={resultat.length}
+                  ecartees={ecartees}
+                  maintenant={maintenant}
+                />
+              )}
               <div className="cadre-tableau">
                 <table className="donnees">
                   <thead>

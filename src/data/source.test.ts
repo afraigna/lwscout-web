@@ -37,8 +37,22 @@ interface Ref {
 
 vi.mock('./firebase', () => ({
   firestore: () => ({ faux: true }),
+  appFirebase: () => ({ faux: true }),
   projetFirebase: () => 'projet-de-test',
   firebaseConfigure: () => true,
+}))
+
+/**
+ * LA CONNEXION EST UNE DOUBLURE QUI ABOUTIT TOUT DE SUITE.
+ *
+ * Depuis CANA-62, chaque flux attend `assureConnexion()` avant d'ouvrir son `onSnapshot` :
+ * sans jeton, les règles refusent même les lectures. La doublure rend une promesse déjà
+ * résolue — les écoutes s'ouvrent donc à la première micro-tâche, et les tests, qui
+ * attendent un `setTimeout(0)` (une macro-tâche), les trouvent en place.
+ */
+vi.mock('./auth', () => ({
+  assureConnexion: () => Promise.resolve('uid-anonyme-de-test'),
+  uidConnecte: () => 'uid-anonyme-de-test',
 }))
 
 vi.mock('firebase/firestore', () => ({

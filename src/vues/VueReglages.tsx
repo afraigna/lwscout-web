@@ -31,11 +31,18 @@ import { useMemo, useState } from 'react'
 import { duree, nombre, position } from '../data/format'
 import { useBots, useHorloge, useJoueurs } from '../data/hooks'
 import { choisisMode, useModeSource, useSourceActive, type ModeSource } from '../data'
+import { useAuth } from '../data/auth'
 import { firebaseConfigure, projetFirebase } from '../data/firebase'
+import { useResultatJoueurs } from '../moteur/file'
 import { journalise } from '../moteur/journal'
 import { coutLisible, estRefus, requeteIdentification, ROYAUME_DEFAUT } from '../moteur/requetes'
 import { indicateurAlliance, royaumeDOrigine, UID_LONGUEUR, uidValide, useUid } from '../reglages/uid'
 import { EnteteVue, Pilule, Vide } from '../ui/Briques'
+import { LanceurTache } from '../ui/LanceurTache'
+import { SuiviFile } from '../ui/SuiviFile'
+
+/** Le nom de cette vue, tel que le journal et le suivi de file la nomment. */
+const VUE = 'Réglages'
 
 export function VueReglages() {
   const mode = useModeSource()
@@ -50,17 +57,34 @@ export function VueReglages() {
   /** L'empreinte du scan simulé : `uid@royaume`. Différente de l'actuelle = plus d'indicateur. */
   const [scanne, setScanne] = useState<string | null>(null)
 
-  const royaumes = useMemo(
-    () => [...new Set(joueurs.donnees.map((j) => j.server))].sort((a, b) => a - b),
-    [joueurs.donnees],
-  )
+  const live = mode === 'firestore'
   const origine = royaumeDOrigine(uid)
+
+  /*
+    LE ROYAUME À SCANNER NE PEUT PAS DÉPENDRE DU RELEVÉ, et c'est nouveau.
+
+    Tant que la liste venait des `players` déjà vus, une base VIDE ne proposait aucun
+    royaume — or c'est exactement la situation du premier scan en Live, celui qui
+    remplira la base. On ajoute donc toujours le royaume par défaut du daemon et celui
+    d'origine de l'UID : deux candidats qu'on connaît sans avoir rien scanné.
+  */
+  const royaumes = useMemo(() => {
+    const vus = joueurs.donnees.map((j) => j.server)
+    const candidats = [...vus, ROYAUME_DEFAUT, ...(origine ? [origine] : [])]
+    return [...new Set(candidats)].sort((a, b) => a - b)
+  }, [joueurs.donnees, origine])
+
   const royaume =
     royaumeChoisi ??
     (origine && royaumes.includes(origine) ? origine : (royaumes[0] ?? ROYAUME_DEFAUT))
 
+  // En Live, l'identification lit le RÉSULTAT du scan qu'on vient de lancer — pas l'état
+  // courant de `players`, qui peut dater d'un autre relevé ou d'un autre bot.
+  const { lot, joueurs: resultatScan } = useResultatJoueurs(VUE)
+  const releve = resultatScan ?? joueurs.donnees
+
   const empreinte = `${uid}@${royaume}`
-  const indicateur = indicateurAlliance(uid, royaume, joueurs.donnees, bots.donnees, maintenant)
+  const indicateur = indicateurAlliance(uid, royaume, releve, bots.donnees, maintenant)
 
   const enregistre = () => {
     const forge = requeteIdentification(saisie, royaume)
@@ -97,7 +121,17 @@ export function VueReglages() {
     setScanne(empreinte)
   }
 
-  const scanAJour = scanne === empreinte
+  /*
+    L'INDICATEUR TIENT À UNE MESURE, ET PAS À UNE SAISIE — la règle de CANA-57 ne change
+    pas, c'est sa SOURCE qui change avec le mode.
+
+    En Démo, la mesure est le scan simulé : on mémorise l'empreinte `uid@royaume` et tout
+    changement la périme. En Live, la mesure est le RÉSULTAT RÉEL d'une tâche `search`, et
+    elle ne vaut que pour le royaume qu'elle a effectivement scanné — un résultat du 1509
+    ne dit rien de l'alliance d'un compte sur le 1524.
+  */
+  const royaumeScanne = lot?.taches[0]?.demande.params.server
+  const scanAJour = live ? resultatScan !== null && royaumeScanne === royaume : scanne === empreinte
 
   return (
     <>
@@ -180,9 +214,10 @@ export function VueReglages() {
           )}
 
           <p className="aide">
-            Mémorisé dans ce navigateur (`localStorage`), pas dans Firestore : il n’y a pas
-            encore d’authentification, et un réglage qui suit le navigateur est honnête tant
-            que rien ne suit l’utilisateur.
+            Mémorisé dans ce navigateur (`localStorage`), pas dans Firestore. La connexion
+            Live est <strong>anonyme</strong> : son uid change à chaque session et ne porte
+            aucun profil — il n’y a donc nulle part où rattacher durablement ce réglage. Un
+            réglage qui suit le navigateur reste honnête tant que rien ne suit l’utilisateur.
           </p>
 
           {mode === 'fixtures' && (
@@ -237,16 +272,40 @@ export function VueReglages() {
               </div>
 
               <div className="rangee">
-                <button type="button" className="bouton primaire" onClick={lanceScan}>
-                  Lancer le scan (simulation)
-                </button>
-                {scanAJour && <span className="pilule ambre sans-point">simulation</span>}
+                {live ? (
+                  // AUCUN ENDPOINT NE CHERCHE PAR UID : la tâche est un RECENSEMENT du
+                  // royaume (`search server=N`), et l'uid est rapproché à l'écran sur les
+                  // lignes rendues. C'est plus cher qu'un filtre serveur, et c'est écrit
+                  // dans le récapitulatif plutôt que maquillé.
+                  <LanceurTache
+                    vue={VUE}
+                    verbe="search"
+                    forge={requeteIdentification(uid, royaume)}
+                    libelle="Lancer le scan"
+                  />
+                ) : (
+                  <button type="button" className="bouton primaire" onClick={lanceScan}>
+                    Lancer le scan (simulation)
+                  </button>
+                )}
+                {scanAJour && !live && (
+                  <span className="pilule ambre sans-point">simulation</span>
+                )}
               </div>
+
+              <SuiviFile vue={VUE} sinon="le relevé courant" />
 
               {!scanAJour ? (
                 <p className="aide">
                   Aucun indicateur tant que le scan n’a pas tourné. Il tient à une mesure, pas
                   à une saisie — et changer d’UID ou de royaume le remet à zéro.
+                  {live && royaumeScanne !== undefined && royaumeScanne !== royaume && (
+                    <>
+                      {' '}
+                      Le dernier scan portait sur le royaume{' '}
+                      <strong>{String(royaumeScanne)}</strong>, pas sur {royaume}.
+                    </>
+                  )}
                 </p>
               ) : (
                 <IndicateurAlliance indicateur={indicateur} />
@@ -336,19 +395,24 @@ function CarteSource({ mode }: { mode: ModeSource }) {
           renseigne les six valeurs du projet, et relance — rien de tout cela n’est versionné.
         </div>
       ) : live ? (
-        <div className="avertissement ambre">
-          Lecture en direct du projet <code>{projet}</code>. Deux choses peuvent arriver, et
-          les deux sont normales aujourd’hui : la base est <strong>vide</strong> tant que le
-          worker bot n’a pas écrit, et la lecture peut être{' '}
-          <strong>refusée&nbsp;(permission-denied)</strong> tant que les règles de sécurité
-          Firestore ne sont pas déployées. Dans les deux cas l’écran le dit — il ne reste pas
-          blanc et muet.
-        </div>
+        <>
+          <EtatConnexionAnonyme />
+          <div className="avertissement ambre">
+            Lecture en direct du projet <code>{projet}</code>, et{' '}
+            <strong>écriture de tâches de lecture</strong> dans la file&nbsp;: les boutons
+            « Lancer » créent de vrais documents dans <code>tasks</code>, qu’un bot exécute
+            sur le terrain. <code>effect: "read"</code>, <code>sendIntent: false</code> —{' '}
+            <strong>aucun message n’est posté dans le chat du jeu</strong>, et le partage
+            d’une dorée reste une simulation. La base peut rester <strong>vide</strong> tant
+            qu’aucune tâche n’a abouti&nbsp;: ce n’est pas une panne, l’écran le dit.
+          </div>
+        </>
       ) : (
         <p className="aide">
-          Le mode Live lira le projet <code>{projet}</code> en abonnement temps réel. Le défaut
-          reste la démonstration : une base branchée mais vide montre moins qu’un jeu de
-          fixtures, et la bascule doit être un geste conscient.
+          Le mode Live lira le projet <code>{projet}</code> en abonnement temps réel, après
+          connexion anonyme, et activera la vraie file d’attente. Le défaut reste la
+          démonstration : une base branchée mais vide montre moins qu’un jeu de fixtures, et
+          la bascule doit être un geste conscient.
         </p>
       )}
 
@@ -358,9 +422,49 @@ function CarteSource({ mode }: { mode: ModeSource }) {
         d’écran en garde la trace, étiquetée <code>LIVE</code> ou <code>DÉMO</code>.
       </p>
 
-      <Pilule ton="gris">lecture seule dans les deux modes — rien n’est écrit dans `tasks`</Pilule>
+      <Pilule ton="gris">
+        {live
+          ? 'tâches `read` seulement — aucun message ne part dans le jeu'
+          : 'démonstration — rien n’est écrit, rien n’est lu'}
+      </Pilule>
     </section>
   )
+}
+
+/**
+ * L'ÉTAT DE LA CONNEXION ANONYME — le premier écran où le chercher.
+ *
+ * Sans jeton, les règles refusent TOUT, lectures comprises : cinq écrans blancs et un
+ * `permission-denied` qu'on irait chercher du côté des règles. Le cas qu'on rencontrera
+ * vraiment, c'est le fournisseur « Anonyme » pas encore activé dans la console — son
+ * message porte le geste exact, et il s'affiche ici, pas dans une console de navigateur.
+ */
+function EtatConnexionAnonyme() {
+  const auth = useAuth()
+
+  if (auth.etat === 'echec') {
+    return (
+      <div className="avertissement rouge" style={{ whiteSpace: 'pre-line' }}>
+        <strong>Connexion anonyme refusée.</strong>
+        {'\n'}
+        {auth.message}
+      </div>
+    )
+  }
+  if (auth.etat === 'connectee') {
+    return (
+      <p className="aide">
+        Connecté en anonyme — uid Firebase Auth{' '}
+        <span className="num" style={{ fontSize: 11 }}>
+          {auth.uid}
+        </span>
+        . C’est lui qui signera <code>createdBy</code> sur les tâches créées depuis cette
+        session. Ce n’est <strong>pas</strong> ton UID de jeu, et les deux ne se confondent
+        jamais.
+      </p>
+    )
+  }
+  return <p className="aide">Connexion anonyme en cours…</p>
 }
 
 function IndicateurAlliance({

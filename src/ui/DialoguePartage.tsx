@@ -3,6 +3,12 @@
  *
  * ── CE N'EST PAS UN BOUTON, C'EST UN PARCOURS ───────────────────────────────────────
  *
+ * ⚠️ ET IL RESTE SIMULÉ, MÊME EN LIVE (CANA-62). Les lectures (`search`, `tasks`, `hunt`)
+ * entrent désormais dans la vraie file ; le partage, non. Il est à effet de bord — il poste
+ * dans le chat du jeu, « rejouer n'est pas neutre » (SCHEMA.md §1.5) — et ce chemin attend
+ * sa recette dédiée, même arbitrage que le worker v1. `requetePartageTache` rend d'ailleurs
+ * `taches: []` : mécaniquement, il n'y a rien à poser dans `tasks`.
+ *
  * « Si une fonction d'écriture est demandée, elle suit le flux en deux temps — chercher,
  * récapituler, envoyer — et jamais un simple bouton. » La recherche a déjà eu lieu : le
  * tableau EST son résultat. Restent donc les deux temps qui comptent ici :
@@ -279,9 +285,10 @@ export function DialoguePartage({
                       ? `tchat de l’alliance de ${expediteur?.name}`
                       : `privé vers ${uidCible}`}
                   </strong>
-                  . « Envoyer » n’enverra RIEN&nbsp;: la console est en lecture seule et aucune
-                  règle de sécurité Firestore n’est encore écrite. Seule une ligne de journal
-                  sera déposée.
+                  . « Envoyer » n’enverra RIEN&nbsp;: un partage poste dans le chat du jeu
+                  (`effect: "write"`), et ce chemin attend sa recette dédiée — les lectures,
+                  elles, entrent déjà dans la vraie file. Seule une ligne de journal sera
+                  déposée.
                 </p>
               </>
             )}

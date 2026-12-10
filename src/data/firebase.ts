@@ -52,6 +52,22 @@ export function emulateurFirestore(): string | null {
 }
 
 /**
+ * L'ÉMULATEUR D'AUTHENTIFICATION — son pendant obligé, depuis que les règles exigent un jeton.
+ *
+ * `VITE_FIREBASE_AUTH_EMULATEUR=127.0.0.1:9099`. Sans lui, un émulateur Firestore serait
+ * inutilisable : ses règles sont celles du contrat, elles exigent `request.auth != null`,
+ * et la connexion anonyme partirait vers le VRAI projet — dont le fournisseur peut être
+ * désactivé, et dont l'uid n'a rien à faire dans une base de test.
+ *
+ * C'est ce qui rend la recette complète vérifiable en local, sans toucher au projet réel :
+ * une tâche créée, claimée par un faux bot, close avec un résultat.
+ */
+export function emulateurAuth(): string | null {
+  const v = import.meta.env.VITE_FIREBASE_AUTH_EMULATEUR
+  return typeof v === 'string' && v.trim() !== '' ? v.trim() : null
+}
+
+/**
  * La config, ou `null` si ce build n'en porte pas.
  *
  * Les six champs sont exigés ensemble : une config partielle produit des erreurs réseau
@@ -80,14 +96,15 @@ let app: FirebaseApp | null = null
 let bd: Firestore | null = null
 
 /**
- * La base, créée au premier besoin et une seule fois.
+ * L'APPLICATION FIREBASE, créée au premier besoin et une seule fois.
  *
- * Jette si la config manque : l'appelant est `sourceFirestore`, qui traduit l'échec en
- * état `erreur` lisible à l'écran. Un `null` rendu ici se propagerait en `undefined is
- * not a function` trois appels plus loin.
+ * Elle est exportée parce que DEUX modules en ont besoin et qu'ils ne doivent pas en créer
+ * deux : `firestore()` ci-dessous, et `auth.ts` pour la connexion anonyme. Deux
+ * `initializeApp` sur la même config produiraient deux instances, donc deux jetons, donc
+ * des lectures refusées de façon intermittente — le genre de panne qu'on met une journée
+ * à nommer.
  */
-export function firestore(): Firestore {
-  if (bd) return bd
+export function appFirebase(): FirebaseApp {
   const config = configFirebase()
   if (!config) {
     throw new Error(
@@ -96,7 +113,19 @@ export function firestore(): Firestore {
     )
   }
   app = app ?? initializeApp(config)
-  bd = getFirestore(app)
+  return app
+}
+
+/**
+ * La base, créée au premier besoin et une seule fois.
+ *
+ * Jette si la config manque : l'appelant est `sourceFirestore`, qui traduit l'échec en
+ * état `erreur` lisible à l'écran. Un `null` rendu ici se propagerait en `undefined is
+ * not a function` trois appels plus loin.
+ */
+export function firestore(): Firestore {
+  if (bd) return bd
+  bd = getFirestore(appFirebase())
   const emu = emulateurFirestore()
   if (emu) {
     const [hote, port] = emu.split(':')

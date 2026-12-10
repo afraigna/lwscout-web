@@ -16,3 +16,6 @@ captures/
 # contexte de tache et ressources, ecrits par le daemon Multica a chaque run
 .multica/daemon_task_context.json
 .multica/project/
+
+# Banc de recette local de l'émulateur (copies de travail, jamais versionnées).
+.recette/

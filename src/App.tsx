@@ -11,6 +11,7 @@
 
 import { useEffect, useState } from 'react'
 import { useModeSource, useSourceActive } from './data'
+import { useAuth } from './data/auth'
 import { emulateurFirestore, projetFirebase } from './data/firebase'
 import { useBots, useHorloge, useJoueurs } from './data/hooks'
 import { etatBouclier, SEUIL_HORS_LIGNE_MS } from './data/format'
@@ -70,9 +71,10 @@ export function App() {
         ) : (
           /*
             LE BANDEAU LIVE DIT LES DEUX CHOSES QU'ON A BESOIN DE SAVOIR : d'où viennent les
-            chiffres, et ce que la console s'interdit. « Lecture seule » n'est pas une
-            formule de politesse — écrire dans `tasks` déclenche une action réelle dans le
-            jeu, et les règles de sécurité qui encadreraient ça ne sont pas déployées.
+            chiffres, et ce que la console peut déclencher. Depuis CANA-62 il ne dit plus
+            « lecture seule » — ce serait faux : les boutons « Lancer » créent de vraies
+            tâches que des bots exécutent dans le jeu. Ce qui reste vrai, et qui doit rester
+            écrit, c'est qu'AUCUN message ne part dans le chat : le partage est simulé.
           */
           <div className={`bandeau-live${emulateurFirestore() ? ' emulateur' : ''}`}>
             {emulateurFirestore() ? (
@@ -84,8 +86,10 @@ export function App() {
             ) : (
               <>
                 <strong>Données réelles</strong> — abonnement Firestore en direct sur{' '}
-                <code>{projetFirebase() ?? '(projet inconnu)'}</code>. Lecture seule : la
-                console n’écrit rien, aucune tâche n’est créée, aucun message ne part dans le jeu.
+                <code>{projetFirebase() ?? '(projet inconnu)'}</code>. Les boutons « Lancer »
+                créent de <strong>vraies tâches</strong> <code>effect: "read"</code> qu’un bot
+                exécute dans le jeu ; <strong>aucun message n’est posté dans le chat</strong> —
+                le partage reste une simulation.
               </>
             )}
           </div>
@@ -184,13 +188,29 @@ function BadgeSource({ mode }: { mode: ReturnType<typeof useModeSource> }) {
   )
 }
 
-/** Quelle source parle, en clair, et ce qu'elle s'interdit. */
+/**
+ * QUELLE SOURCE PARLE, ET CE QUE LA CONSOLE PEUT DÉCLENCHER.
+ *
+ * `lectureSeule` qualifie la SOURCE — l'interface `SourceDonnees` n'a aucune méthode
+ * d'écriture, et c'est toujours vrai. Mais l'écrire tel quel à côté du mode Live se
+ * lirait « la console n'écrit rien », ce qui ne l'est plus : elle crée des tâches de
+ * lecture. On dit donc ce que le MODE permet, pas ce que le type garantit.
+ */
 function EtatSource() {
   const source = useSourceActive()
+  const mode = useModeSource()
+  const auth = useAuth()
   return (
     <span className="tertiaire" style={{ fontSize: 11, whiteSpace: 'nowrap' }} title={source.provenance}>
       source : {source.nom}
-      {source.lectureSeule && ' · lecture seule'}
+      {mode === 'firestore' ? (
+        <>
+          {' · file : tâches `read`'}
+          {auth.etat === 'echec' && <span style={{ color: 'var(--err)' }}> · non connecté</span>}
+        </>
+      ) : (
+        ' · lecture seule'
+      )}
     </span>
   )
 }

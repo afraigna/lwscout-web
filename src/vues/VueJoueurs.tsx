@@ -14,13 +14,19 @@
 import { useMemo, useState } from 'react'
 import { age, etatBouclier, heureChute, nombre, position, puissance } from '../data/format'
 import { useHorloge, useJoueurs } from '../data/hooks'
-import type { Joueur } from '../data'
+import type { Etat, Joueur } from '../data'
+import { useResultatJoueurs } from '../moteur/file'
 import { requeteRecherche } from '../moteur/requetes'
 import type { FiltreBouclier } from '../moteur/requetes'
 import { useForgeFiltres } from '../moteur/useForgeFiltres'
 import { BoutonCopier } from '../ui/BoutonCopier'
 import { EnteteVue, Flux, Vide } from '../ui/Briques'
+import { LanceurTache } from '../ui/LanceurTache'
+import { BandeauProvenance, SuiviFile } from '../ui/SuiviFile'
 import { contient, trie, useTri } from '../ui/tableau'
+
+/** Le nom de cette vue, tel que le journal et le suivi de file la nomment. Une seule fois. */
+const VUE = 'Joueurs'
 
 type Col = 'name' | 'tag' | 'server' | 'pos' | 'level' | 'power' | 'shield' | 'updatedAt'
 
@@ -37,7 +43,18 @@ export function VueJoueurs() {
   const [heuresMax, setHeuresMax] = useState('')
   const [niveauMin, setNiveauMin] = useState('')
 
-  const tous = flux.donnees
+  /*
+    CE QUE LE TABLEAU PEINT : le résultat de MA tâche s'il y en a un, `players` sinon.
+    Les deux sont des relevés, mais pas le même : `players` est l'état courant upserté par
+    tous les bots, le résultat de tâche est la réponse à la question qu'on vient de poser.
+    Le bandeau de provenance dit lequel est à l'écran — sans lui, on déciderait sur le
+    mauvais sans jamais s'en apercevoir.
+  */
+  const { lot, joueurs: resultat, ecartees } = useResultatJoueurs(VUE)
+  const tous = resultat ?? flux.donnees
+  const etatAffiche: Etat<Joueur[]> =
+    resultat !== null ? { statut: 'pret', donnees: resultat, recuA: lot?.demandeA } : flux
+
   const royaumes = useMemo(
     () => [...new Set(tous.map((j) => j.server))].sort((a, b) => a - b),
     [tous],
@@ -46,11 +63,15 @@ export function VueJoueurs() {
   // LA REQUÊTE QUE CES FILTRES FORGERAIENT, et son coût. Elle part au journal de bas de
   // page à chaque changement — c'est le miroir de `/search`, pas une invention web.
   const royaumesCibles = royaume === '' ? royaumes : [Number(royaume)]
-  useForgeFiltres(
-    'Joueurs',
-    'recherche',
-    requeteRecherche({ royaumes: royaumesCibles, nom, alliance, bouclier, heuresMax, niveauMin }),
-  )
+  const forge = requeteRecherche({
+    royaumes: royaumesCibles,
+    nom,
+    alliance,
+    bouclier,
+    heuresMax,
+    niveauMin,
+  })
+  useForgeFiltres(VUE, 'recherche', forge)
 
   const retenus = useMemo(() => {
     const seuilH = Number(heuresMax)
@@ -236,6 +257,11 @@ export function VueJoueurs() {
           </button>
         )}
         <div className="pousse">
+          {/*
+            LE BOUTON QUI FAIT ENTRER LA RECHERCHE DANS LA FILE. Il forge exactement la
+            requête que le journal affiche depuis la v2 — même appel, même coût.
+          */}
+          <LanceurTache vue={VUE} verbe="search" forge={forge} libelle="Lancer la recherche" />
           <BoutonCopier
             quoi="joueur"
             entetes={['uid', 'nom', 'tag', 'royaume', 'x', 'y', 'niveau', 'puissance', 'bouclier_epoch_s', 'vu_a_iso', 'vu_par']}
@@ -256,15 +282,28 @@ export function VueJoueurs() {
         </div>
       </div>
 
-      <Flux etat={flux} quoi="Lecture des joueurs...">
+      <SuiviFile vue={VUE} />
+
+      <Flux etat={etatAffiche} quoi="Lecture des joueurs...">
         {(tousJoueurs) => {
           if (tousJoueurs.length === 0) {
-            return (
+            return resultat !== null ? (
+              <Vide
+                ton="ambre"
+                titre="La recherche n’a rien rapporté"
+                quoi={
+                  'La tâche a abouti et son résultat est vide : aucune base ne correspond aux ' +
+                  'paramètres envoyés au daemon.\n' +
+                  'Ce n’est pas un échec — élargis les filtres et relance, ou reviens à `players`.'
+                }
+              />
+            ) : (
               <Vide
                 titre="Aucun joueur relevé"
                 quoi={
                   'La collection `players` est vide : aucun scan n’a encore abouti.\n' +
-                  'Lance une tâche `search` ou `hunt` depuis le connecteur — la console lit, elle ne commande pas.'
+                  'Lance une recherche avec le bouton ci-dessus — en Live, elle entre dans la file ' +
+                  'et un bot ira scanner le royaume.'
                 }
               />
             )
@@ -283,6 +322,15 @@ export function VueJoueurs() {
           }
           return (
             <>
+              {resultat !== null && lot && (
+                <BandeauProvenance
+                  lot={lot}
+                  vue={VUE}
+                  lignes={resultat.length}
+                  ecartees={ecartees}
+                  maintenant={maintenant}
+                />
+              )}
               <div className="cadre-tableau">
                 <table className="donnees">
                   <thead>

@@ -34,10 +34,79 @@
  *     et `from=cache` n'en rescanne aucune.
  */
 
-import type { LigneTacheSecrete } from '../data'
+import type { LigneTacheSecrete, VerbeTache } from '../data'
 
 /** Le royaume que le daemon prend quand `server` est absent (`daemon.py`, `g('server', 1509)`). */
 export const ROYAUME_DEFAUT = 1509
+
+/**
+ * UNE TÂCHE PRÊTE À ENTRER DANS LA FILE — la même forge, mais au format du contrat.
+ *
+ * ── POURQUOI ELLE NAÎT ICI, ET PAS DANS UN MODULE À PART ────────────────────────────
+ *
+ * La ligne `/search?server=1509&tag=LuCi` affichée dans le journal et le document écrit
+ * dans `tasks` disent LA MÊME CHOSE. Les forger à deux endroits, c'est garantir qu'ils
+ * divergeront : l'écran montrerait une requête et le bot en exécuterait une autre, sans
+ * la moindre erreur visible. Les deux sortent donc du même appel.
+ *
+ * ── `params` EST LA FORME NORMALISÉE, ET C'EST ELLE QUE LE BOT LIT ──────────────────
+ *
+ * SCHEMA.md §1.1 : « le bot lit `params`, pas `command` ». Les valeurs numériques y sont
+ * des NOMBRES (`{server: 1509, shield: 4}`), pas les chaînes que l'écran manipule — un
+ * `"4"` obligerait le bot à parser, et un bug de parseur changerait le sens d'une commande
+ * déjà validée par un humain. `command` reste la source de vérité TEXTUELLE, lisible.
+ *
+ * ⚠️ Aucune clé `from` ni `only` : elles s'appuient sur la mémoire du PROCESSUS daemon, et
+ * dans une file la tâche qui liste et celle qui envoie peuvent être prises par deux bots
+ * différents. Les règles les refusent à la source (`firestore.rules`, SCHEMA.md §6).
+ */
+export interface DemandeTache {
+  verb: VerbeTache
+  /** La forme normalisée, celle que le bot exécute. */
+  params: Record<string, unknown>
+  /** La même chose en clair, pour un humain : `search server=1509 tag=LuCi`. */
+  command: string
+}
+
+/** Garde les valeurs utiles, et SEULEMENT elles — mais `0` en est une (`shield=0`). */
+function normalise(
+  paires: [string, string | number | number[] | null | undefined][],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of paires) {
+    if (v === null || v === undefined) continue
+    if (Array.isArray(v)) {
+      if (v.length > 0) out[k] = v
+      continue
+    }
+    if (typeof v === 'string') {
+      const t = v.trim()
+      if (t !== '') out[k] = t
+      continue
+    }
+    // `shield: 0` dit « sans bouclier » : le laisser tomber comme une valeur vide
+    // transformerait le filtre le plus utile de la console en absence de filtre.
+    if (Number.isFinite(v)) out[k] = v
+  }
+  return out
+}
+
+/** `search server=1509 tag=LuCi` — l'ordre des clés est celui de l'aide du daemon. */
+const commandeLisible = (verb: VerbeTache, params: Record<string, unknown>): string =>
+  [verb, ...Object.entries(params).map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(',') : v}`)].join(
+    ' ',
+  )
+
+/** Un entier lu dans un champ de saisie, ou `undefined` si le champ est vide. */
+const entier = (v: string): number | undefined => {
+  if (v.trim() === '') return undefined
+  const n = Number(v)
+  return Number.isFinite(n) ? n : undefined
+}
+
+function demande(verb: VerbeTache, params: Record<string, unknown>): DemandeTache {
+  return { verb, params, command: commandeLisible(verb, params) }
+}
 
 /** Le coût d'un geste, en requêtes de jeu, avec son détail — jamais un nombre nu. */
 export interface Cout {
@@ -57,6 +126,14 @@ export interface Requete {
   cout: Cout
   /** Ce que l'écran fait et que le moteur ne porte pas. Jamais rempli par confort. */
   horsContrat: string[]
+  /**
+   * CE QUI ENTRERAIT DANS LA FILE — une entrée par ligne forgée, et dans le même ordre.
+   *
+   * Vide ⟺ ce geste ne crée AUCUNE tâche. C'est le cas du partage : il est à effet de
+   * bord (`effect: "write"`), et la console ne le pose pas dans `tasks` en v1. Un tableau
+   * vide est donc une décision lisible, pas un oubli.
+   */
+  taches: DemandeTache[]
 }
 
 /** Un geste qui ne forge RIEN, et pourquoi. Le refus s'affiche, il ne se tait pas. */
@@ -144,6 +221,21 @@ export function requeteRecherche(f: FiltresRecherche): Requete {
         (alrank ? ` + ${alrank} classement(s) d’alliance (\`al.rank\`, pour la puissance)` : ''),
     },
     horsContrat,
+    // UNE TÂCHE PAR ROYAUME, parce que `/search` n'en prend qu'un (`server=`). Grouper
+    // trois royaumes dans une seule tâche produirait une commande que le daemon ne sait
+    // pas exécuter — et l'erreur n'arriverait qu'au bout de la file.
+    taches: royaumes.map((s) =>
+      demande(
+        'search',
+        normalise([
+          ['server', s],
+          ['name', f.nom],
+          ['tag', f.alliance],
+          ['shield', shield === '' ? undefined : Number(shield)],
+          ['lvl', entier(f.niveauMin)],
+        ]),
+      ),
+    ),
   }
 }
 
@@ -183,6 +275,18 @@ export function requeteBoucliers(f: FiltresBoucliers): Requete {
         (alrank ? ` + ${alrank} \`al.rank\`` : ' — pas d’`al.rank` sans alliance ciblée'),
     },
     horsContrat,
+    // Pas de `shield=` ici : l'écran des boucliers TRIE un relevé, il ne demande pas au
+    // moteur de filtrer. Ajouter `shield=N` changerait la tâche demandée pour un geste
+    // d'affichage — et le relevé rendu ne serait plus celui qu'on croit lire.
+    taches: royaumes.map((s) =>
+      demande(
+        'search',
+        normalise([
+          ['server', s],
+          ['tag', f.alliance],
+        ]),
+      ),
+    ),
   }
 }
 
@@ -230,6 +334,18 @@ export function requeteTaches(f: FiltresTaches): Requete {
       detail: `${royaumes.length} scan(s) de carte, un par royaume — aucune puissance chargée`,
     },
     horsContrat,
+    // UNE SEULE TÂCHE, même pour trois royaumes : `/tasks` prend `servers=` au pluriel.
+    // Le coût, lui, reste de un scan par royaume — c'est la ligne de coût qui le dit.
+    taches: [
+      demande(
+        'tasks',
+        normalise([
+          ['servers', royaumes],
+          ['state', f.etat === 'pillables' ? 'pillable' : 'all'],
+          ['lvl', entier(f.niveauMin)],
+        ]),
+      ),
+    ],
   }
 }
 
@@ -303,6 +419,20 @@ export function requeteChasse(f: FiltresChasse): Forge {
         '**aucun** `al.rank` : `/hunt` ne charge pas la puissance (contrat, pas oubli)',
     },
     horsContrat,
+    // `max=` plafonne les PARTAGES, pas l'affichage. Il n'a de sens qu'avec un `dest`, et
+    // la console n'en pose aucun en v1 : on le transmet quand même, pour que la commande
+    // écrite dans la file soit exactement celle que l'écran annonce.
+    taches: [
+      demande(
+        'hunt',
+        normalise([
+          ['servers', royaumes],
+          ['tag', f.alliance.trim()],
+          ['name', f.joueur.trim()],
+          ['max', entier(f.max)],
+        ]),
+      ),
+    ],
   }
 }
 
@@ -422,6 +552,12 @@ export function requetePartageTache(d: DemandePartage): Partage | Refus {
     trame,
     attachment,
     horsContrat,
+    // ⚠️ AUCUNE TÂCHE. Un partage est à effet de bord (`effect: "write"`, `sendIntent`
+    // vrai) : il poste réellement dans le chat du jeu, et « rejouer n'est pas neutre »
+    // (SCHEMA.md §1.5). Le chemin d'écriture attend sa recette dédiée — même arbitrage
+    // que le worker v1. Le partage reste donc une SIMULATION, en Démo comme en Live, et
+    // ce tableau vide est ce qui l'empêche mécaniquement d'entrer dans la file.
+    taches: [],
   }
 }
 
@@ -453,6 +589,7 @@ export function requeteIdentification(uid: string, royaume: number): Forge {
       '`/search` ne porte pas de filtre `uid=` : le recensement revient entier et l’uid est ' +
         'rapproché à l’écran, sur `rows[].uid`. Un filtre serveur par uid n’existe pas aujourd’hui.',
     ],
+    taches: [demande('search', normalise([['server', royaume]]))],
   }
 }
 

@@ -24,7 +24,9 @@
  */
 
 import { useSyncExternalStore } from 'react'
+import { assureConnexion } from './auth'
 import { firebaseConfigure, projetFirebase } from './firebase'
+import { oublieTout } from '../moteur/file'
 import { sourceFirestore } from './sourceFirestore'
 import { sourceFixtures } from './sourceFixtures'
 import { ETIQUETTE_DEMO, ETIQUETTE_LIVE, journalise } from '../moteur/journal'
@@ -91,6 +93,16 @@ export function choisisMode(m: ModeSource): void {
   if (m === mode) return
   if (m === 'firestore' && !firebaseConfigure()) return
   mode = m
+  // UN LOT DE TÂCHES APPARTIENT À UN MONDE. Garder le suivi d'une tâche Firestore après
+  // un retour en Démo afficherait un résultat réel au-dessus d'un bandeau « données de
+  // démonstration », et laisserait ses `onSnapshot` ouverts.
+  oublieTout()
+  if (m === 'firestore') {
+    // On se connecte DÈS LA BASCULE, pas au premier abonnement : l'écran de Réglages doit
+    // pouvoir dire tout de suite si le fournisseur anonyme est désactivé, plutôt que de
+    // laisser découvrir le refus flux par flux. Un échec est déjà raconté par `auth.ts`.
+    void assureConnexion().catch(() => {})
+  }
   try {
     window.localStorage.setItem(CLE, m)
   } catch {
@@ -106,11 +118,14 @@ export function choisisMode(m: ModeSource): void {
     notes:
       m === 'firestore'
         ? [
+            'connexion anonyme (signInAnonymously) : sans jeton, les règles refusent même les lectures',
             'les abonnements en cours sont coupés et rouverts sur Firestore',
-            'lecture seule : la console ne crée aucune tâche, aucun message ne part dans le jeu',
+            'les boutons « Lancer » créent désormais de VRAIES tâches `effect: "read"` dans la file',
+            'le partage reste une SIMULATION : il poste dans le chat du jeu, et ce chemin attend sa recette',
           ]
         : [
             'les écoutes Firestore sont fermées — plus aucune lecture n’est facturée',
+            'le suivi des tâches en file est oublié ; les tâches déjà créées, elles, restent dans la base',
             'les chiffres affichés redeviennent des fixtures, pas l’état du terrain',
           ],
   })

@@ -12,12 +12,15 @@
  *
  * ── LE PARTAGE EST UN PARCOURS SIMULÉ, PAS UN BOUTON QUI ENVOIE ─────────────────────
  *
- * Partager une dorée, c'est poster dans le chat du jeu : une tâche `effect: "write"`.
- * Tant que les règles de sécurité Firestore ne sont pas écrites, la console n'écrit RIEN.
- * Le bouton de ligne ouvre donc le parcours en deux temps — destination, récapitulatif,
- * puis un « envoi » qui dépose une ligne `[SIMULATION]` dans le journal et rien d'autre.
- * Il dit « simulation » en toutes lettres : un bouton qui a l'air d'envoyer et n'envoie
- * pas est pire qu'un bouton absent.
+ * Partager une dorée, c'est poster dans le chat du jeu : une tâche `effect: "write"`, et
+ * « rejouer n'est pas neutre » (SCHEMA.md §1.5). Les règles sont déployées et le relevé
+ * (`tasks`, une LECTURE) entre désormais dans la vraie file — mais pas le partage : le
+ * chemin d'écriture attend sa recette dédiée, même arbitrage que le worker v1.
+ *
+ * Le bouton de ligne ouvre donc toujours le parcours en deux temps — destination,
+ * récapitulatif, puis un « envoi » qui dépose une ligne `[SIMULATION]` dans le journal et
+ * rien d'autre. Il dit « simulation » en toutes lettres : un bouton qui a l'air d'envoyer
+ * et n'envoie pas est pire qu'un bouton absent.
  *
  * ⚠️ Le bouton n'apparaît QUE sur les dorées pillables. Sur une épuisée, il n'y a rien à
  * partager : afficher un bouton grisé ferait chercher la raison du grisé.
@@ -26,7 +29,8 @@
 import { useMemo, useState } from 'react'
 import { age, duree, nombre, position } from '../data/format'
 import { useBots, useHorloge, useResultatTaches, useTaches } from '../data/hooks'
-import type { LigneTacheSecrete } from '../data'
+import type { ChunkResultat, Etat, LigneTacheSecrete } from '../data'
+import { useChunksDuLot } from '../moteur/file'
 import { requeteTaches } from '../moteur/requetes'
 import type { EtatTachesEcran } from '../moteur/requetes'
 import { useForgeFiltres } from '../moteur/useForgeFiltres'
@@ -34,7 +38,12 @@ import { useUid } from '../reglages/uid'
 import { BoutonCopier } from '../ui/BoutonCopier'
 import { EnteteVue, Flux, Pilule, Vide } from '../ui/Briques'
 import { DialoguePartage } from '../ui/DialoguePartage'
+import { LanceurTache } from '../ui/LanceurTache'
+import { BandeauProvenance, SuiviFile } from '../ui/SuiviFile'
 import { contient, trie, useTri } from '../ui/tableau'
+
+/** Le nom de cette vue, tel que le journal et le suivi de file la nomment. */
+const VUE = 'Tâches secrètes'
 
 type Col = 'lvl' | 'owner' | 'pos' | 'end' | 'etat'
 const DESC_PAR_DEFAUT: readonly Col[] = ['lvl', 'end']
@@ -60,15 +69,28 @@ export function VueTachesSecretes() {
   /** La dorée dont on ouvre le parcours de partage. `null` = aucune boîte à l'écran. */
   const [aPartager, setAPartager] = useState<LigneTacheSecrete | null>(null)
 
+  /*
+    DEUX PROVENANCES POSSIBLES, ET ELLES NE DISENT PAS LA MÊME CHOSE.
+
+    `dernierResultatTaches` suit la dernière tâche `tasks` close de TOUTE la base — c'est
+    la bonne réponse à « qu'est-ce qu'on sait des dorées en ce moment ». Le lot, lui, est
+    la réponse à MA question, celle que je viens de poser. Quand les deux existent, c'est
+    la mienne qui gagne : je l'attendais.
+  */
+  const { lot, chunks: chunksLot } = useChunksDuLot(VUE)
+  const etatAffiche: Etat<ChunkResultat[] | null> =
+    chunksLot !== null ? { statut: 'pret', donnees: chunksLot, recuA: lot?.demandeA } : flux
+  const affiches = etatAffiche.donnees
+
   // Les chunks sont ordonnés par `seq` : l'ordre des chunks EST l'ordre des lignes.
   const toutes = useMemo<LigneTacheSecrete[]>(() => {
-    const chunks = flux.donnees ?? []
+    const chunks = affiches ?? []
     return [...chunks]
       .sort((a, b) => a.seq - b.seq)
       .flatMap((c) => c.rows as unknown as LigneTacheSecrete[])
-  }, [flux.donnees])
+  }, [affiches])
 
-  const source = flux.donnees?.[0]
+  const source = affiches?.[0]
   const tacheSource = taches.donnees.find((t) => t.id === source?.taskId)
 
   const royaumes = useMemo(
@@ -76,11 +98,8 @@ export function VueTachesSecretes() {
     [toutes],
   )
 
-  useForgeFiltres(
-    'Tâches secrètes',
-    'relevé des dorées',
-    requeteTaches({ royaumes, etat, proprio: proprio || alliance, niveauMin }),
-  )
+  const forge = requeteTaches({ royaumes, etat, proprio: proprio || alliance, niveauMin })
+  useForgeFiltres(VUE, 'relevé des dorées', forge)
 
   const retenues = useMemo(() => {
     const niveau = Number(niveauMin)
@@ -187,6 +206,12 @@ export function VueTachesSecretes() {
           />
         </div>
         <div className="pousse">
+          {/*
+            ⚠️ CE BOUTON RELÈVE, IL NE PARTAGE PAS. `/tasks` sans `dest` ni `send` est une
+            LECTURE (`effect: "read"`) : il scanne et rend la liste. Le partage d'une dorée,
+            lui, poste dans le chat du jeu — il garde son parcours et reste une simulation.
+          */}
+          <LanceurTache vue={VUE} verbe="tasks" forge={forge} libelle="Relever les dorées" />
           <BoutonCopier
             quoi="tâche secrète"
             pluriel="tâches secrètes"
@@ -208,15 +233,27 @@ export function VueTachesSecretes() {
         </div>
       </div>
 
-      <Flux etat={flux} quoi="Lecture du dernier relevé de tâches...">
+      <SuiviFile vue={VUE} sinon="le dernier relevé de la base" />
+
+      <Flux etat={etatAffiche} quoi="Lecture du dernier relevé de tâches...">
         {(chunks) => {
           if (chunks === null || toutes.length === 0) {
-            return (
+            return chunksLot !== null ? (
+              <Vide
+                ton="ambre"
+                titre="Le relevé n’a rapporté aucune dorée"
+                quoi={
+                  'La tâche a abouti et son résultat est vide : aucune tâche secrète dorée ' +
+                  'étoilée sur les royaumes scannés, pour l’état demandé.\nCe n’est pas un échec.'
+                }
+              />
+            ) : (
               <Vide
                 titre="Aucune tâche secrète relevée"
                 quoi={
                   'Aucune tâche `tasks` n’a encore abouti, ou la dernière n’a rien rapporté.\n' +
-                  'Cet écran lit le résultat d’une commande — il n’en déclenche aucune : la console est en lecture seule.'
+                  'Lance un relevé avec le bouton ci-dessus — en Live, il entre dans la file et un ' +
+                  'bot ira scanner les royaumes.'
                 }
               />
             )
@@ -244,6 +281,16 @@ export function VueTachesSecretes() {
           }
           return (
             <>
+              {chunksLot !== null && lot && (
+                <BandeauProvenance
+                  lot={lot}
+                  vue={VUE}
+                  lignes={toutes.length}
+                  ecartees={0}
+                  maintenant={maintenant}
+                  sinon="le dernier relevé de la base"
+                />
+              )}
               <div className="cadre-tableau">
                 <table className="donnees">
                   <thead>
@@ -324,8 +371,9 @@ export function VueTachesSecretes() {
                   </span>
                 )}
                 <span>
-                  « Partager » ouvre un récapitulatif et n’envoie rien : la console est en
-                  lecture seule tant que les règles de sécurité Firestore ne sont pas écrites.
+                  « Relever » entre dans la vraie file (`effect: "read"`). « Partager »,
+                  lui, posterait dans le chat du jeu : il ouvre un récapitulatif et
+                  n’envoie rien — le chemin d’écriture attend sa recette.
                 </span>
               </div>
             </>
