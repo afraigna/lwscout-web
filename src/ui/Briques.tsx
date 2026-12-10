@@ -7,6 +7,7 @@
  */
 
 import type { ReactNode } from 'react'
+import { useModeSource } from '../data'
 import type { Etat } from '../data'
 
 export type Ton = 'vert' | 'ambre' | 'rouge' | 'gris'
@@ -58,22 +59,46 @@ export function Avertissement({ ton, children }: { ton: 'ambre' | 'rouge'; child
   )
 }
 
+/** Ce qu'une collection Firestore vide rend : un tableau sans ligne, ou `null`. */
+const fluxVide = (d: unknown): boolean => d === null || (Array.isArray(d) && d.length === 0)
+
 /**
- * LE GARDE-FOU DES TROIS ÉTATS D'UN FLUX.
+ * LE GARDE-FOU DES QUATRE ÉTATS D'UN FLUX.
  *
- * Toute vue passe par là avant de peindre : « ça charge », « ça a raté » et « c'est
- * arrivé » sont traités une fois, au même endroit, pour que les cinq écrans se comportent
- * pareil. Un échec n'efface pas ce qui était affiché — on garde `donnees`.
+ * Toute vue passe par là avant de peindre : « ça charge », « ça a raté », « la base est
+ * branchée et vide » et « c'est arrivé » sont traités une fois, au même endroit, pour que
+ * les sept écrans se comportent pareil. Un échec n'efface pas ce qui était affiché — on
+ * garde `donnees`.
+ *
+ * ── LE QUATRIÈME ÉTAT EXISTE DEPUIS LA BASCULE LIVE ─────────────────────────────────
+ *
+ * En Démo, les fixtures ne sont jamais vides : ce cas ne s'y présente pas, et rien ne
+ * change pour cette source. En Live, une collection vide est la situation NORMALE tant que
+ * le worker bot n'a pas écrit — et un tableau vide muet se lirait « la console est
+ * cassée ». On le dit donc en toutes lettres, et on dit aussi quoi faire.
+ *
+ * ⚠️ Ne concerne QUE le flux brut rendu vide par la source. Un filtre qui n'a rien gardé
+ * est un autre cas, traité dans chaque vue, avec son propre message — les confondre
+ * enverrait chercher une panne là où il y a juste une case cochée.
+ *
+ * Cette brique connaît donc le MODE de la source, pas son schéma : elle ne sait toujours
+ * ni ce qu'est un joueur, ni ce qu'est un bouclier.
  */
 export function Flux<T>({
   etat,
   quoi,
+  titreVide,
+  quoiVide,
   children,
 }: {
   etat: Etat<T>
   quoi: string
+  /** Remplace le blanc expliqué par défaut quand le flux Live est vide. */
+  titreVide?: string
+  quoiVide?: string
   children: (donnees: T) => ReactNode
 }) {
+  const mode = useModeSource()
   if (etat.statut === 'chargement') return <Chargement quoi={quoi} />
   if (etat.statut === 'erreur') {
     return (
@@ -81,6 +106,21 @@ export function Flux<T>({
         ton="rouge"
         titre="Lecture impossible"
         quoi={etat.erreur ?? 'Échec inattendu de la source de données.'}
+      />
+    )
+  }
+  if (mode === 'firestore' && fluxVide(etat.donnees)) {
+    return (
+      <Vide
+        ton="ambre"
+        titre={titreVide ?? 'La base est branchée, aucune donnée'}
+        quoi={
+          quoiVide ??
+          'Le projet Firestore répond — il n’a simplement rien à montrer sur ce flux : le ' +
+            'worker bot n’a pas encore écrit.\n' +
+            'Rien n’est cassé côté console. Repasse en Démo dans les Réglages pour revoir ' +
+            'les écrans remplis.'
+        }
       />
     )
   }

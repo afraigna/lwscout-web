@@ -10,7 +10,8 @@
  */
 
 import { useEffect, useState } from 'react'
-import { source } from './data'
+import { useModeSource, useSourceActive } from './data'
+import { emulateurFirestore, projetFirebase } from './data/firebase'
 import { useBots, useHorloge, useJoueurs } from './data/hooks'
 import { etatBouclier, SEUIL_HORS_LIGNE_MS } from './data/format'
 import { ZoneLog } from './ui/ZoneLog'
@@ -41,6 +42,7 @@ function cleDuHash(): Cle {
 
 export function App() {
   const [cle, setCle] = useState<Cle>(cleDuHash)
+  const mode = useModeSource()
 
   useEffect(() => {
     const surHash = () => setCle(cleDuHash())
@@ -60,16 +62,39 @@ export function App() {
           masquer serait masqué dès le deuxième jour, et quelqu'un finirait par prendre
           une décision de jeu sur des chiffres inventés.
         */}
-        {source.nom === 'fixtures' && (
+        {mode === 'fixtures' ? (
           <div className="bandeau-fake">
             <strong>Données de démonstration</strong> — aucune connexion à Firebase ni au jeu. Les
             chiffres affichés sont des fixtures conformes au contrat Firestore, pas l’état du terrain.
+          </div>
+        ) : (
+          /*
+            LE BANDEAU LIVE DIT LES DEUX CHOSES QU'ON A BESOIN DE SAVOIR : d'où viennent les
+            chiffres, et ce que la console s'interdit. « Lecture seule » n'est pas une
+            formule de politesse — écrire dans `tasks` déclenche une action réelle dans le
+            jeu, et les règles de sécurité qui encadreraient ça ne sont pas déployées.
+          */
+          <div className={`bandeau-live${emulateurFirestore() ? ' emulateur' : ''}`}>
+            {emulateurFirestore() ? (
+              <>
+                <strong>Émulateur Firestore</strong> — lecture sur{' '}
+                <code>{emulateurFirestore()}</code>, PAS sur le projet réel. Les chiffres
+                affichés sont ceux de la base locale de test.
+              </>
+            ) : (
+              <>
+                <strong>Données réelles</strong> — abonnement Firestore en direct sur{' '}
+                <code>{projetFirebase() ?? '(projet inconnu)'}</code>. Lecture seule : la
+                console n’écrit rien, aucune tâche n’est créée, aucun message ne part dans le jeu.
+              </>
+            )}
           </div>
         )}
         <div className="entete-barre">
           <div className="marque">
             LW<span>SCOUT</span>
           </div>
+          <BadgeSource mode={mode} />
           <nav className="nav">
             {VUES.map((v) => (
               <a
@@ -134,8 +159,34 @@ function Compteur({ cle }: { cle: Cle }) {
   return null
 }
 
-/** Quelle source parle, en clair. Au branchement, cette pastille dira « Firestore ». */
+/**
+ * LE BADGE DÉMO / LIVE — collé à la marque, visible sur les sept écrans.
+ *
+ * Il est à GAUCHE, contre le logo, et pas perdu au bout de la barre : la question « est-ce
+ * que je regarde le terrain ou une démonstration ? » se pose au premier coup d'œil, avant
+ * de lire un chiffre. C'est un lien vers les Réglages parce que la réponse à « ce n'est pas
+ * le bon mode » est à un clic, pas à une recherche.
+ */
+function BadgeSource({ mode }: { mode: ReturnType<typeof useModeSource> }) {
+  const live = mode === 'firestore'
+  return (
+    <a
+      href="#reglages"
+      className={`badge-source${live ? ' live' : ''}`}
+      title={
+        live
+          ? 'Données réelles, lues en direct dans Firestore. Clique pour revenir en démonstration.'
+          : 'Données de démonstration : rien ne vient du terrain. Clique pour choisir la source.'
+      }
+    >
+      {live ? 'LIVE' : 'DÉMO'}
+    </a>
+  )
+}
+
+/** Quelle source parle, en clair, et ce qu'elle s'interdit. */
 function EtatSource() {
+  const source = useSourceActive()
   return (
     <span className="tertiaire" style={{ fontSize: 11, whiteSpace: 'nowrap' }} title={source.provenance}>
       source : {source.nom}

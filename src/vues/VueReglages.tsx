@@ -30,13 +30,15 @@
 import { useMemo, useState } from 'react'
 import { duree, nombre, position } from '../data/format'
 import { useBots, useHorloge, useJoueurs } from '../data/hooks'
-import { source } from '../data'
+import { choisisMode, useModeSource, useSourceActive, type ModeSource } from '../data'
+import { firebaseConfigure, projetFirebase } from '../data/firebase'
 import { journalise } from '../moteur/journal'
 import { coutLisible, estRefus, requeteIdentification, ROYAUME_DEFAUT } from '../moteur/requetes'
 import { indicateurAlliance, royaumeDOrigine, UID_LONGUEUR, uidValide, useUid } from '../reglages/uid'
 import { EnteteVue, Pilule, Vide } from '../ui/Briques'
 
 export function VueReglages() {
+  const mode = useModeSource()
   const maintenant = useHorloge(5000)
   const joueurs = useJoueurs()
   const bots = useBots()
@@ -105,6 +107,8 @@ export function VueReglages() {
       />
 
       <div className="grille-reglages">
+        <CarteSource mode={mode} />
+
         <section className="carte">
           <h2 className="carte-titre">UID — l’identité et la cible</h2>
 
@@ -181,7 +185,7 @@ export function VueReglages() {
             que rien ne suit l’utilisateur.
           </p>
 
-          {source.nom === 'fixtures' && (
+          {mode === 'fixtures' && (
             <p className="aide">
               Jeu de démonstration — trois UID pour voir les trois cas :{' '}
               <button type="button" className="lien" onClick={() => setSaisie('2093638401001524')}>
@@ -252,6 +256,110 @@ export function VueReglages() {
         </section>
       </div>
     </>
+  )
+}
+
+/**
+ * LE SÉLECTEUR DE SOURCE — le réglage le plus lourd de conséquences de l'écran.
+ *
+ * ── POURQUOI IL EST EN PREMIER, ET POURQUOI IL DIT AUTANT ───────────────────────────
+ *
+ * Tous les chiffres des six autres écrans en dépendent. Un sélecteur discret en bas de
+ * page laisserait quelqu'un lire une liste de boucliers de démonstration en croyant
+ * préparer une attaque — c'est précisément la panne que le bandeau de provenance existe
+ * pour empêcher, et un interrupteur mérite le même soin que le bandeau qu'il commande.
+ *
+ * ── CE QUE LE MODE LIVE NE PROMET PAS ───────────────────────────────────────────────
+ *
+ * Il promet une lecture directe, pas des données. Tant que le worker bot n'a pas écrit, la
+ * base est vide et les écrans sont blancs — expliqués, mais blancs. Et tant que les règles
+ * de sécurité ne sont pas déployées, la lecture peut être refusée : l'écran l'écrit alors
+ * mot pour mot, avec le code d'erreur. Les deux cas sont annoncés ICI, avant la bascule.
+ */
+function CarteSource({ mode }: { mode: ModeSource }) {
+  const source = useSourceActive()
+  const configure = firebaseConfigure()
+  const projet = projetFirebase()
+  const live = mode === 'firestore'
+
+  return (
+    <section className="carte">
+      <h2 className="carte-titre">Source de données</h2>
+
+      <div className="champ">
+        <label htmlFor="r-source">Ce que les écrans affichent</label>
+        <div className="segments" role="group" aria-label="Source de données" id="r-source">
+          <button
+            type="button"
+            className="segment"
+            aria-pressed={!live}
+            onClick={() => choisisMode('fixtures')}
+          >
+            Démo (fixtures)
+          </button>
+          <button
+            type="button"
+            className="segment"
+            aria-pressed={live}
+            disabled={!configure}
+            title={
+              configure
+                ? undefined
+                : 'Ce build n’embarque pas de configuration Firebase — voir ci-dessous.'
+            }
+            onClick={() => choisisMode('firestore')}
+          >
+            Firestore (live)
+          </button>
+        </div>
+      </div>
+
+      <div className="rangee">
+        <Pilule ton={live ? 'vert' : 'gris'}>{live ? 'LIVE' : 'DÉMO'}</Pilule>
+        <span className="tertiaire">
+          source : <span className="num" style={{ fontSize: 12 }}>{source.nom}</span> · lecture seule
+        </span>
+      </div>
+
+      <p className="aide">{source.provenance}</p>
+
+      {!configure ? (
+        /*
+          UNE CONFIGURATION ABSENTE SE DIT, elle ne se devine pas par un bouton qui ne
+          réagit pas. Les valeurs ne sont pas dans le dépôt — consigne du projet : aucune
+          clé Firebase ni identifiant de projet réel n'est commité.
+        */
+        <div className="avertissement ambre">
+          <strong>Ce build n’a pas de configuration Firebase.</strong> Les variables{' '}
+          <code>VITE_FIREBASE_*</code> ne sont pas définies, donc le mode Live est
+          indisponible ici. Copie <code>.env.example</code> en <code>.env.local</code>,
+          renseigne les six valeurs du projet, et relance — rien de tout cela n’est versionné.
+        </div>
+      ) : live ? (
+        <div className="avertissement ambre">
+          Lecture en direct du projet <code>{projet}</code>. Deux choses peuvent arriver, et
+          les deux sont normales aujourd’hui : la base est <strong>vide</strong> tant que le
+          worker bot n’a pas écrit, et la lecture peut être{' '}
+          <strong>refusée&nbsp;(permission-denied)</strong> tant que les règles de sécurité
+          Firestore ne sont pas déployées. Dans les deux cas l’écran le dit — il ne reste pas
+          blanc et muet.
+        </div>
+      ) : (
+        <p className="aide">
+          Le mode Live lira le projet <code>{projet}</code> en abonnement temps réel. Le défaut
+          reste la démonstration : une base branchée mais vide montre moins qu’un jeu de
+          fixtures, et la bascule doit être un geste conscient.
+        </p>
+      )}
+
+      <p className="aide">
+        Mémorisé dans ce navigateur (`localStorage`), comme l’UID. Basculer coupe les
+        abonnements en cours et en rouvre autant sur l’autre source — le journal du bas
+        d’écran en garde la trace, étiquetée <code>LIVE</code> ou <code>DÉMO</code>.
+      </p>
+
+      <Pilule ton="gris">lecture seule dans les deux modes — rien n’est écrit dans `tasks`</Pilule>
+    </section>
   )
 }
 

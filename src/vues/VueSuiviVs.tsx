@@ -129,7 +129,24 @@ export function VueSuiviVs() {
         quoi="La semaine du duel : chaque jour, le face-à-face des deux alliances et le classement des joueurs. Lecture seule — aucun score ne part dans le chat du jeu."
       />
 
-      <Flux etat={flux} quoi="Chargement des scores...">
+      {/*
+        LE BLANC LIVE EST DIFFÉRENT ICI, et il doit l'être : les autres écrans lisent une
+        collection Firestore, celui-ci non. Le contrat `scores_vs` est un contrat MOTEUR du
+        daemon, hors schéma (voir le bloc d'avertissement de `types.ts`) : laisser le message
+        par défaut — « le worker bot n’a pas encore écrit » — ferait attendre une donnée qui
+        n'a aucun chemin pour arriver.
+      */}
+      <Flux
+        etat={flux}
+        quoi="Chargement des scores..."
+        titreVide="Les scores VS ne sont pas dans Firestore"
+        quoiVide={
+          'Cet écran lit le contrat moteur `scores_vs` du daemon, qui n’est AUCUNE des trois ' +
+            'collections du schéma (tasks, bots, players).\n' +
+            'Sa source réelle reste à trancher — c’est la question ouverte du rapport CANA-56. ' +
+            'En attendant, repasse en Démo pour voir l’écran tel qu’il est conçu.'
+        }
+      >
         {(contrat) => {
           if (!contrat) {
             return (

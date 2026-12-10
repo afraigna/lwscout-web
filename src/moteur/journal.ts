@@ -15,21 +15,37 @@
  * vingt lignes et garde les vues indépendantes de l'existence du journal. Une dépendance
  * de moins à défaire le jour où le journal devient autre chose.
  *
- * ── L'ÉTIQUETTE [SIMULATION] N'EST PAS DÉCORATIVE ───────────────────────────────────
+ * ── L'ÉTIQUETTE N'EST PAS DÉCORATIVE, ET ELLE EST DÉSORMAIS PAR LIGNE ───────────────
  *
- * Tant que rien n'est branché, chaque ligne la porte. Personne ne doit pouvoir lire ce
- * panneau et croire qu'un message est parti dans le jeu. Le jour où une source réelle
- * prendra la place des fixtures, c'est ICI qu'on change l'étiquette — un seul endroit, et
- * il est commenté pour ça.
+ * Chaque ligne porte la sienne. Personne ne doit pouvoir lire ce panneau et croire qu'un
+ * message est parti dans le jeu — mais depuis la bascule Démo/Live, toutes les lignes ne
+ * racontent plus la même chose :
+ *
+ *   • `SIMULATION` — une requête FORGÉE, montrée telle qu'elle partirait au daemon.
+ *     Rien n'est envoyé, ni en Démo ni en Live : la console est en lecture seule, elle
+ *     n'écrit pas dans `tasks`. C'est l'étiquette par défaut, et elle le reste.
+ *   • `DÉMO` — un abonnement servi par les fixtures. Aucun réseau.
+ *   • `LIVE` — une LECTURE RÉELLE de Firestore : un `onSnapshot` s'est ouvert, a rendu
+ *     des documents, ou s'est fermé. Facturée, et donc dite.
+ *
+ * Confondre les trois ferait exactement le mal que ce panneau existe pour empêcher : lire
+ * `hero.dispatch.share.chat` et croire qu'un message est parti, ou lire un abonnement
+ * Firestore et croire qu'il est gratuit.
  */
 
 import { useSyncExternalStore } from 'react'
 
-/** L'étiquette portée par chaque ligne tant que RIEN n'est branché. Un seul site. */
+/** L'étiquette par défaut : une requête forgée, jamais envoyée. */
 export const ETIQUETTE = 'SIMULATION'
+/** Un abonnement servi par les fixtures — aucun réseau. */
+export const ETIQUETTE_DEMO = 'DÉMO'
+/** Une lecture réelle de Firestore — elle coûte, donc elle se dit. */
+export const ETIQUETTE_LIVE = 'LIVE'
 
 export interface LigneJournal {
   id: number
+  /** `SIMULATION` (défaut), `DÉMO` ou `LIVE` — voir l'en-tête du fichier. */
+  etiquette: string
   /** ms epoch — l'heure s'affiche, elle ne se déduit pas d'un rang dans la liste. */
   a: number
   /** D'où vient le geste : « Joueurs », « Chasse », « Réglages »… */
@@ -70,6 +86,8 @@ export interface Entree {
   cout?: string | null
   notes?: string[]
   refus?: boolean
+  /** Par défaut `SIMULATION`. Seule la couche `data` pose `DÉMO` ou `LIVE`. */
+  etiquette?: string
 }
 
 /**
@@ -82,6 +100,7 @@ export interface Entree {
 export function journalise(e: Entree): void {
   const nouvelle: LigneJournal = {
     id: suivant++,
+    etiquette: e.etiquette ?? ETIQUETTE,
     a: Date.now(),
     vue: e.vue,
     geste: e.geste,
@@ -95,6 +114,7 @@ export function journalise(e: Entree): void {
     precedente &&
     precedente.vue === nouvelle.vue &&
     precedente.geste === nouvelle.geste &&
+    precedente.etiquette === nouvelle.etiquette &&
     precedente.lignes.join('\n') === nouvelle.lignes.join('\n') &&
     precedente.refus === nouvelle.refus
   ) {

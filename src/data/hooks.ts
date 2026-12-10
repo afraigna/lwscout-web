@@ -4,31 +4,42 @@
  * Chacun s'abonne au montage et se DÉSABONNE au démontage. Ce n'est pas de la rigueur
  * décorative : avec Firestore derrière, un abonnement oublié continue de facturer des
  * lectures sur un écran que personne ne regarde.
+ *
+ * ── LA SOURCE EST UNE DÉPENDANCE, DEPUIS LA BASCULE DÉMO/LIVE ───────────────────────
+ *
+ * `useFlux` a `source` dans son tableau de dépendances : basculer démonte l'abonnement en
+ * cours — donc ferme le `onSnapshot` Firestore — et en rouvre un sur l'autre source. Sans
+ * cette dépendance, les anciennes écoutes survivraient à la bascule et l'écran mélangerait
+ * les deux mondes, en continuant à facturer.
  */
 
 import { useEffect, useState } from 'react'
-import { source } from './index'
-import type { Desabonnement, Ecoute, Etat } from './source'
+import { useSourceActive } from './choixSource'
+import type { Desabonnement, Ecoute, Etat, SourceDonnees } from './source'
 import type { Bot, ChunkResultat, ContratVs, Joueur, Tache } from './types'
 
-function useFlux<T>(abonne: (e: Ecoute<T>) => Desabonnement, vide: T): Etat<T> {
+function useFlux<T>(
+  abonne: (source: SourceDonnees, e: Ecoute<T>) => Desabonnement,
+  vide: T,
+): Etat<T> {
+  const source = useSourceActive()
   const [etat, setEtat] = useState<Etat<T>>({ statut: 'chargement', donnees: vide })
   useEffect(() => {
-    // `abonne` est une méthode stable de `source` : la dépendance ne bouge pas, et on
-    // ne la met pas dans le tableau pour ne pas re-souscrire à chaque rendu.
-    return abonne(setEtat)
+    // `abonne` et `vide` sont recréés à chaque rendu (une lambda, un `[]`) : les mettre
+    // dans les dépendances re-souscrirait en boucle. Seule la SOURCE compte ici.
+    return abonne(source, setEtat)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [source])
   return etat
 }
 
-export const useJoueurs = (): Etat<Joueur[]> => useFlux<Joueur[]>((e) => source.joueurs(e), [])
-export const useBots = (): Etat<Bot[]> => useFlux<Bot[]>((e) => source.bots(e), [])
-export const useTaches = (): Etat<Tache[]> => useFlux<Tache[]>((e) => source.taches(e), [])
+export const useJoueurs = (): Etat<Joueur[]> => useFlux<Joueur[]>((s, e) => s.joueurs(e), [])
+export const useBots = (): Etat<Bot[]> => useFlux<Bot[]>((s, e) => s.bots(e), [])
+export const useTaches = (): Etat<Tache[]> => useFlux<Tache[]>((s, e) => s.taches(e), [])
 export const useResultatTaches = (): Etat<ChunkResultat[] | null> =>
-  useFlux<ChunkResultat[] | null>((e) => source.dernierResultatTaches(e), null)
+  useFlux<ChunkResultat[] | null>((s, e) => s.dernierResultatTaches(e), null)
 export const useSuiviVs = (): Etat<ContratVs | null> =>
-  useFlux<ContratVs | null>((e) => source.suiviVs(e), null)
+  useFlux<ContratVs | null>((s, e) => s.suiviVs(e), null)
 
 /**
  * L'HORLOGE DE L'ÉCRAN, qui bat toutes les secondes.

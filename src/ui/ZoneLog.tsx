@@ -8,11 +8,16 @@
  * se pose pendant qu'on manipule le filtre, pas après. Replié, il garde son compteur et sa
  * dernière ligne — de quoi voir qu'il s'est passé quelque chose sans rien déplier.
  *
- * ── [SIMULATION] SUR CHAQUE LIGNE ───────────────────────────────────────────────────
+ * ── UNE ÉTIQUETTE SUR CHAQUE LIGNE, ET PAS LA MÊME POUR TOUTES ──────────────────────
  *
  * Pas une fois en en-tête : sur CHAQUE ligne. Un en-tête se perd au défilement, et une
  * ligne qu'on copie-colle ailleurs perdrait son contexte. Personne ne doit pouvoir lire
  * `hero.dispatch.share.chat` dans ce panneau et croire qu'un message est parti.
+ *
+ * Depuis la bascule Démo/Live, l'étiquette dit aussi D'OÙ vient la ligne : `SIMULATION`
+ * pour une requête forgée (rien ne part, dans les deux modes — la console n'écrit pas),
+ * `DÉMO` pour un abonnement aux fixtures, `LIVE` pour une lecture Firestore réelle, qui
+ * elle coûte. Voir `moteur/journal.ts`.
  *
  * ── LE VOCABULAIRE EST CELUI DU JOURNAL DE L'APK ────────────────────────────────────
  *
@@ -21,7 +26,7 @@
  */
 
 import { useState } from 'react'
-import { ETIQUETTE, PLAFOND_JOURNAL, useJournal, videJournal } from '../moteur/journal'
+import { ETIQUETTE_LIVE, PLAFOND_JOURNAL, useJournal, videJournal } from '../moteur/journal'
 import type { LigneJournal } from '../moteur/journal'
 
 const HEURE = new Intl.DateTimeFormat('fr-FR', {
@@ -98,7 +103,16 @@ function Ligne({ l }: { l: LigneJournal }) {
     <li className={`log-ligne${l.refus ? ' refus' : ''}`}>
       <div className="log-tete">
         <span className="log-heure">{HEURE.format(l.a)}</span>
-        <span className="log-etiquette">[{ETIQUETTE}]</span>
+        {/*
+          L'ÉTIQUETTE EST CELLE DE LA LIGNE, PAS CELLE DU PANNEAU. Depuis la bascule
+          Démo/Live, une ligne « SIMULATION » (requête forgée, rien ne part) et une ligne
+          « LIVE » (lecture Firestore réelle, facturée) cohabitent dans le même journal.
+          Une étiquette commune en en-tête les confondrait — et c'est exactement la
+          confusion que ce panneau existe pour empêcher.
+        */}
+        <span className={`log-etiquette${l.etiquette === ETIQUETTE_LIVE ? ' live' : ''}`}>
+          [{l.etiquette}]
+        </span>
         <span className="log-geste">
           {l.refus && <span className="log-refus">REFUS · </span>}
           {l.vue} · {l.geste}

@@ -1166,3 +1166,88 @@ table.donnees tbody tr.notre .nom {
 .champ > .segments {
   align-self: flex-start;
 }
+
+/* ── la bascule Démo / Live ──────────────────────────────────────────────────── */
+
+/*
+ * LE BANDEAU LIVE EST VERT ET IL NE SE FERME PAS NON PLUS. Même règle que le bandeau de
+ * démonstration : un bandeau qu'on peut masquer est masqué dès le deuxième jour. Celui-ci
+ * dit d'où viennent les chiffres ET ce que la console s'interdit — la seconde moitié
+ * compte autant que la première tant que les règles de sécurité ne sont pas déployées.
+ */
+.bandeau-live {
+  background: #0e2418;
+  border-bottom: 1px solid #1d4a31;
+  color: var(--acc);
+  font-size: 11.5px;
+  padding: 7px 20px;
+  text-align: center;
+}
+
+.bandeau-live strong {
+  color: #6ff0a8;
+}
+
+.bandeau-live code {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--txt);
+}
+
+/*
+ * LE BADGE EST COLLÉ À LA MARQUE, et c'est un LIEN vers les Réglages.
+ *
+ * Gris pour la démonstration, vert pour le direct : la couleur dit la même chose que le
+ * mot, pour qu'un coup d'œil périphérique suffise. Il porte le mot en toutes lettres
+ * plutôt qu'une pastille, parce qu'une pastille seule se confond avec les états de
+ * bouclier qui peuplent déjà les écrans.
+ */
+.badge-source {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  border-radius: 999px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  background: var(--field);
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.badge-source:hover {
+  border-color: var(--off);
+  color: var(--txt);
+}
+
+.badge-source.live {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--on-acc);
+}
+
+.badge-source.live:hover {
+  background: var(--acc-d);
+  border-color: var(--acc-d);
+  color: var(--on-acc);
+}
+
+/* Une ligne de journal LIVE est une lecture RÉELLE : elle se distingue d'une simulation. */
+.log-etiquette.live {
+  color: var(--acc);
+}
+
+/*
+ * L'ÉMULATEUR N'EST PAS LE PROJET RÉEL, et le bandeau ne doit pas se lire pareil au coin
+ * de l'œil. Ambre comme la démonstration : ce qui est affiché est une base de test.
+ */
+.bandeau-live.emulateur {
+  background: #2a2208;
+  border-bottom-color: #4a3c0c;
+  color: var(--warn);
+}
+
+.bandeau-live.emulateur strong {
+  color: #f2c230;
+}
