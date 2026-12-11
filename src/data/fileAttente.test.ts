@@ -364,7 +364,13 @@ describe('le drapeau « forcer la recherche »', () => {
       niveauMin: '',
       force: true,
     })
-    const dorees = requeteTaches({ royaumes: [1550, 1551], rarete: 'ur', type: '2', force: true })
+    const dorees = requeteTaches({
+      royaumes: [1550, 1551],
+      rarete: 'ur',
+      type: '2',
+      etat: 'pillable',
+      force: true,
+    })
     expect('refus' in chasse).toBe(false)
     if (!('refus' in chasse)) expect(chasse.taches[0].params.force).toBe(true)
     expect(dorees.taches[0].params.force).toBe(true)
@@ -382,8 +388,52 @@ describe('le drapeau « forcer la recherche »', () => {
   it('« Type 1-4 » et la rareté ne partent PAS dans la requête — ils attendent `secrettasks`', () => {
     // Les deux filtres existent à l'écran mais aucun paramètre moteur ne les porte. Les
     // glisser dans `params` inventerait un contrat que le worker ne sait pas lire.
-    const dorees = requeteTaches({ royaumes: [1550], rarete: 'ur', type: '3', force: false })
-    expect(dorees.taches[0].params).toEqual({ servers: [1550], state: 'all' })
+    const dorees = requeteTaches({
+      royaumes: [1550],
+      rarete: 'ur',
+      type: '3',
+      etat: 'pillable',
+      force: false,
+    })
+    expect(dorees.taches[0].params).toEqual({ servers: [1550], state: 'pillable' })
     expect(dorees.horsContrat.join(' ')).toContain('secrettasks')
+  })
+
+  /*
+    ── CANA-71 : ON NE FORGE PLUS UNE COMMANDE VOUÉE AU REFUS ────────────────────────
+
+    L'écran envoyait `state=all` en dur. Le pont local de l'APK le refuse — son extracteur
+    ne rend que les pillables — et un relevé sur dix royaumes est reparti sans que RIEN ne
+    soit scanné. Le défaut demande donc ce que tous les bots savent servir.
+
+    `all` N'EST PAS SUPPRIMÉ pour autant : le daemon PC le sert vraiment, et câbler en dur
+    l'hypothèse inverse retirerait une capacité réelle. Il part donc avec son avertissement.
+  */
+  it('demande `state=pillable` par défaut — l’état servi par TOUS les bots', () => {
+    const d = requeteTaches({
+      royaumes: [1550],
+      rarete: 'ur-etoile',
+      type: 'tous',
+      etat: 'pillable',
+      force: false,
+    })
+    expect(d.taches[0].params.state).toBe('pillable')
+    expect(d.lignes[0]).toContain('state=pillable')
+    // Aucun avertissement de dépendance au bot : il n'y a rien à annoncer.
+    expect(d.horsContrat.join(' ')).not.toContain('REFUSE')
+  })
+
+  it('`state=all` reste possible, et il annonce qu’il dépend du bot qui exécute', () => {
+    const d = requeteTaches({
+      royaumes: [1550, 1551],
+      rarete: 'ur-etoile',
+      type: 'tous',
+      etat: 'all',
+      force: false,
+    })
+    expect(d.taches[0].params.state).toBe('all')
+    const notes = d.horsContrat.join(' ')
+    expect(notes).toContain('dépend DU BOT')
+    expect(notes).toContain('REFUSE')
   })
 })

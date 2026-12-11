@@ -33,13 +33,13 @@ import { useBots, useHorloge, useJoueurs } from '../data/hooks'
 import { choisisMode, useModeSource, useSourceActive, type ModeSource } from '../data'
 import { useAuth } from '../data/auth'
 import { firebaseConfigure, projetFirebase } from '../data/firebase'
-import { useResultatJoueurs } from '../moteur/file'
+import { useBilanLot, useResultatJoueurs } from '../moteur/file'
 import { journalise } from '../moteur/journal'
 import { coutLisible, estRefus, requeteIdentification, ROYAUME_DEFAUT } from '../moteur/requetes'
 import { indicateurAlliance, royaumeDOrigine, UID_LONGUEUR, uidValide, useUid } from '../reglages/uid'
 import { EnteteVue, Pilule, Vide } from '../ui/Briques'
 import { LanceurTache } from '../ui/LanceurTache'
-import { SuiviFile } from '../ui/SuiviFile'
+import { EchecDeLot, SuiviFile } from '../ui/SuiviFile'
 
 /** Le nom de cette vue, tel que le journal et le suivi de file la nomment. */
 const VUE = 'Réglages'
@@ -75,6 +75,7 @@ export function VueReglages() {
   // En Live, l'identification lit le RÉSULTAT du scan qu'on vient de lancer — pas l'état
   // courant de `players`, qui peut dater d'un autre relevé ou d'un autre bot.
   const { lot, joueurs: resultatScan } = useResultatJoueurs(VUE)
+  const bilan = useBilanLot(VUE)
   const releve = resultatScan ?? joueurs.donnees
 
   const empreinte = `${uid}@${royaume}`
@@ -295,7 +296,11 @@ export function VueReglages() {
 
               <SuiviFile vue={VUE} sinon="le relevé courant" />
 
-              {!scanAJour ? (
+              {bilan?.rienScanne ? (
+                // « PAS ENCORE TOURNÉ » ET « A RATÉ » NE SONT PAS LA MÊME CHOSE (CANA-71) :
+                // le premier appelle un clic, le second appelle une correction.
+                <EchecDeLot bilan={bilan} quoi="Le scan d’identification" sinon="le relevé courant" />
+              ) : !scanAJour ? (
                 <p className="aide">
                   Aucun indicateur tant que le scan n’a pas tourné. Il tient à une mesure, pas
                   à une saisie — et changer d’UID ou de royaume le remet à zéro.

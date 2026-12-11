@@ -87,6 +87,54 @@ export function chunksDuLot(l: Lot): ChunkResultat[] {
 /** Vrai dès qu'une tâche du lot a rendu quelque chose à peindre. */
 export const lotAUnResultat = (l: Lot): boolean => l.taches.some((t) => t.chunks !== null)
 
+/**
+ * ── UN ÉCHEC N'EST PAS UN VIDE, ET LE BILAN EST CE QUI PERMET DE LES SÉPARER (CANA-71)
+ *
+ * Constaté en vol le 2026-12-11 : un relevé de dorées sur dix royaumes refusé par le
+ * worker — RIEN n'a été scanné — s'affichait « La base est branchée, aucune donnée ». Le
+ * message du vide avait recouvert celui de l'échec, et la conclusion qu'on en tirait
+ * (« sur dix serveurs il n'y a rien ») était fausse.
+ *
+ * La cause est mécanique : sans résultat, chaque vue retombait sur son flux habituel, et
+ * un flux vide se dit « vide ». Le bilan rend la différence LISIBLE au rendu :
+ *
+ *   • `rienScanne` — le lot est clos, au moins une tâche a échoué, et AUCUNE n'a rendu de
+ *     résultat. Le bot n'a rien cherché : la vue doit dire l'échec, jamais le vide.
+ *   • `echecs` non vide avec un résultat quand même — un lot partiel (plusieurs royaumes,
+ *     un seul refusé) : le tableau se peint, et le bandeau de provenance dit ce qui manque.
+ *   • `echecs` vide et lot clos — un vrai vide : la tâche a abouti sur 0 ligne.
+ *
+ * Les motifs sont recopiés TELS QUELS, code compris : c'est la seule information qui
+ * permet de chercher la cause ailleurs (ici, `state=all` refusé par le pont APK).
+ */
+export interface EchecTache {
+  commande: string
+  raison: string
+  /** `true` = rien n'a été écrit (console ou règles) ; `false` = le bot a rendu une erreur. */
+  refus: boolean
+}
+
+export interface BilanLot {
+  fini: boolean
+  echecs: EchecTache[]
+  /** Clos, au moins un échec, et aucune tâche n'a rendu de résultat : rien n'a été scanné. */
+  rienScanne: boolean
+}
+
+export function bilanLot(l: Lot): BilanLot {
+  const fini = lotFini(l)
+  const echecs = l.taches
+    .filter((t) => t.etape === 'echec' || t.etape === 'refus')
+    .map((t) => ({
+      commande: t.demande.command,
+      raison:
+        t.raison ??
+        (t.etape === 'refus' ? 'motif inconnu' : 'le bot n’a pas rendu de motif'),
+      refus: t.etape === 'refus',
+    }))
+  return { fini, echecs, rienScanne: fini && echecs.length > 0 && !lotAUnResultat(l) }
+}
+
 // ───────────────────────────────────────────────────────────────── le magasin
 
 let lots: Record<string, Lot> = {}
@@ -340,6 +388,17 @@ function abonne(f: () => void): () => void {
 export function useLot(vue: string): Lot | null {
   const lis = () => lots[vue] ?? null
   return useSyncExternalStore(abonne, lis, lis)
+}
+
+/**
+ * LE BILAN DU LOT DE CETTE VUE, ou `null` s'il n'y a pas de lot.
+ *
+ * Toute vue qui lance une tâche le lit AVANT de peindre son flux : c'est lui qui décide si
+ * le grand message central dit l'échec ou le vide (CANA-71).
+ */
+export function useBilanLot(vue: string): BilanLot | null {
+  const lot = useLot(vue)
+  return useMemo(() => (lot ? bilanLot(lot) : null), [lot])
 }
 
 /**

@@ -39,7 +39,7 @@ import { age, duree, etatBouclier, heureChute, LIBELLE_BOUCLIER, nombre, positio
 import type { EtatBouclier } from '../data/format'
 import { useHorloge, useJoueurs } from '../data/hooks'
 import type { Etat, Joueur } from '../data'
-import { useResultatJoueurs } from '../moteur/file'
+import { useBilanLot, useResultatJoueurs } from '../moteur/file'
 import { requeteRecherche } from '../moteur/requetes'
 import type { FiltreBouclier } from '../moteur/requetes'
 import { royaumesDeTags } from '../moteur/royaumes'
@@ -50,7 +50,7 @@ import { EnteteVue, Flux, Pilule, Vide } from '../ui/Briques'
 import { ChampServeurs } from '../ui/ChampServeurs'
 import type { Ton } from '../ui/Briques'
 import { CaseForcer, LanceurTache } from '../ui/LanceurTache'
-import { BandeauProvenance, SuiviFile } from '../ui/SuiviFile'
+import { BandeauProvenance, EchecDeLot, SuiviFile } from '../ui/SuiviFile'
 import { contient } from '../ui/tableau'
 import type { Sens } from '../ui/tableau'
 
@@ -87,6 +87,7 @@ export function VueBoucliers() {
   // Le résultat de MA tâche prend la place de `players` tant qu'il est là — voir
   // `useResultatJoueurs` et le bandeau de provenance.
   const { lot, joueurs: resultat, ecartees } = useResultatJoueurs(VUE)
+  const bilan = useBilanLot(VUE)
   const tous = resultat ?? flux.donnees
   const etatAffiche: Etat<Joueur[]> =
     resultat !== null ? { statut: 'pret', donnees: resultat, recuA: lot?.demandeA } : flux
@@ -209,6 +210,11 @@ export function VueBoucliers() {
 
       <SuiviFile vue={VUE} />
 
+      {bilan?.rienScanne ? (
+        // L'ÉCHEC PREND LA PLACE DU FLUX (CANA-71) : un relevé raté ne doit pas repeindre
+        // `players` sans le dire — les heures de chute affichées dateraient d'un autre scan.
+        <EchecDeLot bilan={bilan} quoi="Le relevé des boucliers" />
+      ) : (
       <Flux etat={etatAffiche} quoi="Lecture des boucliers...">
         {(tousJoueurs) => {
           if (tousJoueurs.length === 0) {
@@ -365,6 +371,7 @@ export function VueBoucliers() {
           )
         }}
       </Flux>
+      ) /* fin du branchement CANA-71 : l'echec OU le flux, jamais les deux */}
     </>
   )
 }

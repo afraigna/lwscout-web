@@ -21,8 +21,8 @@ import { age, duree } from '../data/format'
 import { useBots, useHorloge } from '../data/hooks'
 import { SEUIL_HORS_LIGNE_MS } from '../data/format'
 import { chunksDuLot, lotFini, oublieLot, useLot } from '../moteur/file'
-import type { Lot, TacheEnVol } from '../moteur/file'
-import { Pilule } from './Briques'
+import type { BilanLot, Lot, TacheEnVol } from '../moteur/file'
+import { Pilule, Vide } from './Briques'
 import type { Ton } from './Briques'
 
 /** Au-delà, une tâche qui n'a pas bougé mérite une phrase, pas juste un compteur. */
@@ -162,6 +162,57 @@ function LigneSuivi({
 }
 
 /**
+ * LE GRAND MESSAGE D'UN LOT QUI N'A RIEN SCANNÉ — et qui ne doit JAMAIS se lire « vide ».
+ *
+ * ── CE QU'IL CORRIGE (CANA-71) ──────────────────────────────────────────────────────
+ *
+ * Un relevé de dorées sur dix royaumes refusé par le worker affichait, en grand et au
+ * centre, « La base est branchée, aucune donnée » : le message du VIDE avait recouvert
+ * celui de l'ÉCHEC, pourtant juste au-dessus, en rouge, dans le suivi de file. On en a
+ * conclu qu'il n'y avait rien sur dix serveurs. Il n'y avait rien de CHERCHÉ.
+ *
+ * Il prend donc la place du flux chaque fois que `bilanLot().rienScanne` est vrai, dans
+ * toutes les vues qui lancent une tâche. « Le bot n'a rien trouvé » et « le bot n'a rien
+ * cherché » ne se peignent plus jamais pareil.
+ *
+ * ── LE MOTIF PART TEL QUEL ──────────────────────────────────────────────────────────
+ *
+ * Code compris, et avec le geste quand le worker en donne un — le refus de `state=all`
+ * dit lui-même « relancer avec state=pillable, ou confier cette tâche à un bot PC ».
+ * Reformuler perdrait la seule information qui permet de chercher la cause ailleurs ;
+ * inventer un geste à la place du worker serait pire.
+ */
+export function EchecDeLot({
+  bilan,
+  quoi,
+  sinon = '`players`',
+}: {
+  bilan: BilanLot
+  /** Le sujet, tel que l'écran le nomme : « La recherche », « Le relevé des dorées ». */
+  quoi: string
+  /** Ce que l'écran peindrait sans ce lot — pour dire ce que « Revenir à … » rend. */
+  sinon?: string
+}) {
+  const motifs = bilan.echecs
+    .map((e) => `${e.refus ? 'Refusée avant l’envoi' : 'Échec du bot'} · ${e.commande}\n${e.raison}`)
+    .join('\n\n')
+
+  return (
+    <Vide
+      ton="rouge"
+      titre={`${quoi} a échoué — rien n’a été scanné`}
+      quoi={
+        `${motifs}\n\n` +
+        'Ce n’est pas un relevé vide : aucune donnée n’a été lue dans le jeu, et rien ne ' +
+        'permet de dire ce qu’il y avait sur les royaumes visés.\n' +
+        `Corrige puis relance — ou « Revenir à ${sinon} » dans le suivi ci-dessus pour ` +
+        'reprendre ce que la base sait déjà.'
+      }
+    />
+  )
+}
+
+/**
  * LE BANDEAU DE PROVENANCE DU TABLEAU — « ce que tu lis vient de TA tâche, pas de `players` ».
  *
  * Il ne s'affiche que quand le tableau peint effectivement un résultat de tâche. Sans lui,
@@ -188,6 +239,10 @@ export function BandeauProvenance({
   const finies = lot.taches.filter((t) => t.etape === 'terminee').length
   const total = lot.taches.length
   const commandes = [...new Set(lot.taches.map((t) => t.demande.command))]
+  // UN LOT PARTIEL LE DIT ICI (CANA-71). Dix royaumes dont deux refusés rendent un tableau
+  // qui a l'air complet : sans ce compte, on lirait « il n'y a rien là-bas » alors que
+  // personne n'y a regardé. Le détail reste tâche par tâche dans le suivi, au-dessus.
+  const rates = lot.taches.filter((t) => t.etape === 'echec' || t.etape === 'refus').length
 
   return (
     <div className="bandeau-provenance">
@@ -202,6 +257,15 @@ export function BandeauProvenance({
           <>
             {' '}
             · <span style={{ color: 'var(--warn)' }}>{ecartees} ligne(s) sans uid écartée(s)</span>
+          </>
+        )}
+        {rates > 0 && (
+          <>
+            {' '}
+            ·{' '}
+            <span style={{ color: 'var(--err)' }}>
+              {rates} tâche(s) en échec — ce tableau ne couvre pas ce qu’elles devaient scanner
+            </span>
           </>
         )}
       </div>

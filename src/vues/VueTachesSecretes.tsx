@@ -24,6 +24,25 @@
  * ment est pire qu'un filtre annoncé comme en attente. Le jour où la table tombe, elle
  * s'applique dans `retenues` et l'avertissement disparaît — rien d'autre ne bouge.
  *
+ * ── L'ÉTAT DEMANDÉ AU MOTEUR, ET POURQUOI IL A CHANGÉ (CANA-71) ─────────────────────
+ *
+ * L'écran forgeait `state=all` EN DUR. Le pont local de l'APK refuse cet état — son
+ * extracteur ne rend que les pillables — et un relevé sur dix royaumes est reparti en
+ * échec sans que RIEN ne soit scanné. Pire : l'écran affichait alors « La base est
+ * branchée, aucune donnée », et on en concluait qu'il n'y avait rien sur dix serveurs.
+ *
+ * Deux corrections, et elles sont indépendantes :
+ *
+ *   1. Le défaut est `state=pillable` — le seul état que TOUS les bots savent servir, et
+ *      c'est d'ailleurs ce qu'on cherche. « Toutes » reste offert, parce que le daemon PC
+ *      le sert VRAIMENT : on ne câble pas en dur l'hypothèse inverse. Il porte son
+ *      avertissement, parce que le site ne peut pas savoir quel bot prendra la tâche —
+ *      `bots.capabilities` porte les verbes, pas les états.
+ *   2. Un lot clos en échec ne retombe plus sur le flux : `bilanLot().rienScanne` met
+ *      `EchecDeLot` à la place, et le grand message central dit l'échec, avec le motif du
+ *      worker tel quel. « Le bot n'a rien trouvé » et « le bot n'a rien cherché » ne se
+ *      peignent plus jamais pareil.
+ *
  * ── LE PARTAGE N'EST PAS BRANCHÉ, ET IL LE DIT ──────────────────────────────────────
  *
  * Partager une dorée, c'est poster dans le chat du jeu : une tâche `effect: "write"`, et
@@ -37,9 +56,9 @@ import { useMemo, useState } from 'react'
 import { age, duree, nombre, position } from '../data/format'
 import { useHorloge, useResultatTaches, useTaches } from '../data/hooks'
 import type { ChunkResultat, Etat, LigneTacheSecrete } from '../data'
-import { useChunksDuLot } from '../moteur/file'
+import { useBilanLot, useChunksDuLot } from '../moteur/file'
 import { requeteTaches } from '../moteur/requetes'
-import type { RareteDoree, TypeDoree } from '../moteur/requetes'
+import type { EtatDoree, RareteDoree, TypeDoree } from '../moteur/requetes'
 import { royaumesDeTags } from '../moteur/royaumes'
 import { useForgeFiltres } from '../moteur/useForgeFiltres'
 import { BoutonCopier, TeteTableau } from '../ui/BoutonCopier'
@@ -47,7 +66,7 @@ import { BoutonPartageBeta } from '../ui/BoutonsLigne'
 import { EnteteVue, Flux, Pilule, Vide } from '../ui/Briques'
 import { ChampServeurs } from '../ui/ChampServeurs'
 import { CaseForcer, LanceurTache } from '../ui/LanceurTache'
-import { BandeauProvenance, SuiviFile } from '../ui/SuiviFile'
+import { BandeauProvenance, EchecDeLot, SuiviFile } from '../ui/SuiviFile'
 import { trie, useTri } from '../ui/tableau'
 
 /** Le nom de cette vue, tel que le journal et le suivi de file la nomment. */
@@ -73,6 +92,16 @@ export function VueTachesSecretes() {
   const [serveurs, setServeurs] = useState<string[]>([])
   const [rarete, setRarete] = useState<RareteDoree>('ur-etoile')
   const [type, setType] = useState<TypeDoree>('tous')
+  /*
+    `pillable` PAR DÉFAUT, ET C'EST UNE CORRECTION (CANA-71).
+
+    L'écran forgeait `state=all` en dur. Le pont local de l'APK le refuse — son extracteur
+    ne rend que les pillables — et un relevé sur dix royaumes est reparti sans que RIEN ne
+    soit scanné. Le défaut demande donc ce que tous les bots savent servir, et c'est aussi
+    ce qu'on cherche : les dorées pillables. « Toutes » reste atteignable, parce que le
+    daemon PC le sert vraiment ; il porte juste son avertissement.
+  */
+  const [etat, setEtat] = useState<EtatDoree>('pillable')
   const [force, setForce] = useState(false)
 
   /*
@@ -84,6 +113,7 @@ export function VueTachesSecretes() {
     la mienne qui gagne : je l'attendais.
   */
   const { lot, chunks: chunksLot } = useChunksDuLot(VUE)
+  const bilan = useBilanLot(VUE)
   const etatAffiche: Etat<ChunkResultat[] | null> =
     chunksLot !== null ? { statut: 'pret', donnees: chunksLot, recuA: lot?.demandeA } : flux
   const affiches = etatAffiche.donnees
@@ -99,7 +129,7 @@ export function VueTachesSecretes() {
   const source = affiches?.[0]
   const tacheSource = taches.donnees.find((t) => t.id === source?.taskId)
 
-  const forge = requeteTaches({ royaumes: royaumesDeTags(serveurs), rarete, type, force })
+  const forge = requeteTaches({ royaumes: royaumesDeTags(serveurs), rarete, type, etat, force })
   useForgeFiltres(VUE, 'relevé des dorées', forge)
 
   const retenues = useMemo(() => {
@@ -193,6 +223,37 @@ export function VueTachesSecretes() {
             </div>
           </div>
         )}
+        {/* L'ÉTAT EST LE SEUL DES TROIS RÉGLAGES QUI SOIT UN VRAI PARAMÈTRE MOTEUR : `state`
+            est au contrat, et il ne vaut que `pillable` ou `all`. « Épuisées » n'existe pas
+            comme valeur — c'est ce que « Toutes » ajoute aux pillables. */}
+        <div className="champ">
+          <label>État</label>
+          <div className="segments" role="group" aria-label="État des dorées">
+            <button
+              type="button"
+              className="segment"
+              aria-pressed={etat === 'pillable'}
+              onClick={() => setEtat('pillable')}
+              title="`state=pillable` — servi par TOUS les bots. C’est le défaut."
+            >
+              Pillables
+            </button>
+            <button
+              type="button"
+              className="segment"
+              aria-pressed={etat === 'all'}
+              onClick={() => setEtat('all')}
+              title="`state=all` — ajoute les épuisées et les non pillables. Servi par le daemon PC, REFUSÉ par le pont de l’APK."
+            >
+              Toutes
+            </button>
+          </div>
+          <span className="champ-aide">
+            {etat === 'pillable'
+              ? 'servi par tous les bots'
+              : '⚠️ dépend du bot : refusé par l’APK'}
+          </span>
+        </div>
         <div className="pousse actions-recherche">
           {/*
             ⚠️ CE BOUTON RELÈVE, IL NE PARTAGE PAS. `/tasks` sans `dest` ni `send` est une
@@ -213,8 +274,33 @@ export function VueTachesSecretes() {
         tableau. Rien n’est inventé à leur place.
       </div>
 
+      {/* « TOUTES » NE SE GRISE PAS, IL S'ANNONCE. Griser demanderait de savoir QUEL bot
+          prendra la tâche, et `bots.capabilities` porte les verbes, pas les états : le site
+          ne peut pas le savoir avant le claim. Supprimer le choix serait pire — le daemon PC
+          sert bien `all`. Reste à le dire au moment où on le règle. */}
+      {etat === 'all' && (
+        <div className="avertissement ambre">
+          <strong>« Toutes » dépend du bot qui exécutera.</strong> Le daemon PC sert{' '}
+          <code>state=all</code> ; le pont local de l’APK le <strong>refuse</strong> — son
+          extracteur ne rend que les pillables — et la tâche revient alors en échec{' '}
+          <em>sans rien avoir scanné</em>. Si c’est une APK qui prend la tâche, repasse sur
+          « Pillables » ou cible un bot PC.
+        </div>
+      )}
+
       <SuiviFile vue={VUE} sinon="le dernier relevé de la base" />
 
+      {bilan?.rienScanne ? (
+        /*
+          L'ÉCHEC PREND LA PLACE DU FLUX, IL NE SE RANGE PAS DERRIÈRE LUI (CANA-71).
+
+          Sans ce branchement, un lot clos en échec laissait `chunksLot` à `null` et l'écran
+          retombait sur `dernierResultatTaches` — vide en Live — qui se peignait « La base
+          est branchée, aucune donnée ». On lisait « il n'y a rien sur dix serveurs » là où
+          il fallait lire « rien n'a été cherché ».
+        */
+        <EchecDeLot bilan={bilan} quoi="Le relevé des dorées" sinon="le dernier relevé de la base" />
+      ) : (
       <Flux etat={etatAffiche} quoi="Lecture du dernier relevé de tâches...">
         {(chunks) => {
           if (chunks === null || toutes.length === 0) {
@@ -223,8 +309,9 @@ export function VueTachesSecretes() {
                 ton="ambre"
                 titre="Le relevé n’a rapporté aucune dorée"
                 quoi={
-                  'La tâche a abouti et son résultat est vide : aucune tâche secrète sur les ' +
-                  'royaumes scannés.\nCe n’est pas un échec.'
+                  'La tâche a ABOUTI et son résultat est vide : les royaumes ont bien été ' +
+                  `scannés, et ils n’ont rendu aucune dorée pour « ${etat === 'pillable' ? 'Pillables' : 'Toutes'} ».\n` +
+                  'Ce n’est pas un échec — c’est une réponse. Un échec, lui, le dirait en rouge.'
                 }
               />
             ) : (
@@ -348,6 +435,7 @@ export function VueTachesSecretes() {
           )
         }}
       </Flux>
+      ) /* fin du branchement CANA-71 : l'echec OU le flux, jamais les deux */}
     </>
   )
 }

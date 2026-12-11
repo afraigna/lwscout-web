@@ -34,7 +34,7 @@ import { useMemo, useState } from 'react'
 import { age, etatBouclier, nombre, position, puissance } from '../data/format'
 import { useHorloge, useJoueurs } from '../data/hooks'
 import type { Etat, Joueur } from '../data'
-import { useResultatJoueurs } from '../moteur/file'
+import { useBilanLot, useResultatJoueurs } from '../moteur/file'
 import { requeteChasse } from '../moteur/requetes'
 import { royaumesDeTags } from '../moteur/royaumes'
 import { useForgeFiltres } from '../moteur/useForgeFiltres'
@@ -43,7 +43,7 @@ import { BoutonPartageBeta } from '../ui/BoutonsLigne'
 import { EnteteVue, Flux, Vide } from '../ui/Briques'
 import { ChampServeurs } from '../ui/ChampServeurs'
 import { BoutonStop, CaseForcer, LanceurTache } from '../ui/LanceurTache'
-import { BandeauProvenance, SuiviFile } from '../ui/SuiviFile'
+import { BandeauProvenance, EchecDeLot, SuiviFile } from '../ui/SuiviFile'
 import { contient, trie, useTri } from '../ui/tableau'
 
 /** Le nom de cette vue, tel que le journal et le suivi de file la nomment. */
@@ -69,6 +69,7 @@ export function VueChasse() {
     traduction, le filtre `etatBouclier === 'tombe'` ci-dessous n'en retiendrait aucune.
   */
   const { lot, joueurs: resultat, ecartees } = useResultatJoueurs(VUE)
+  const bilan = useBilanLot(VUE)
   const tous = resultat ?? flux.donnees
   const etatAffiche: Etat<Joueur[]> =
     resultat !== null ? { statut: 'pret', donnees: resultat, recuA: lot?.demandeA } : flux
@@ -187,6 +188,12 @@ export function VueChasse() {
 
       <SuiviFile vue={VUE} />
 
+      {bilan?.rienScanne ? (
+        // L'ÉCHEC PREND LA PLACE DU FLUX (CANA-71). Sans ce branchement, la vue retombait
+        // en silence sur `players` : on lisait un relevé d'avant la chasse — ou le blanc
+        // « la base est branchée, aucune donnée » — comme si la chasse avait répondu.
+        <EchecDeLot bilan={bilan} quoi="La chasse" />
+      ) : (
       <Flux etat={etatAffiche} quoi="Lecture des bases sans bouclier...">
         {(tousJoueurs) => {
           if (filtreVide) return null
@@ -319,6 +326,7 @@ export function VueChasse() {
           )
         }}
       </Flux>
+      ) /* fin du branchement CANA-71 : l'echec OU le flux, jamais les deux */}
     </>
   )
 }

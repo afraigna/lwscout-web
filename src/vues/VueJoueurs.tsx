@@ -39,7 +39,7 @@ import { useMemo, useState } from 'react'
 import { age, etatBouclier, heureChute, nombre, position, puissance } from '../data/format'
 import { useHorloge, useJoueurs } from '../data/hooks'
 import type { Joueur } from '../data'
-import { useResultatJoueurs, useSimulation } from '../moteur/file'
+import { useBilanLot, useResultatJoueurs, useSimulation } from '../moteur/file'
 import type { Lot } from '../moteur/file'
 import { requeteRecherche } from '../moteur/requetes'
 import { royaumesDeTags } from '../moteur/royaumes'
@@ -50,7 +50,7 @@ import { Chargement, EnteteVue, Flux, Vide } from '../ui/Briques'
 import { ChampServeurs } from '../ui/ChampServeurs'
 import { IconeLoupe } from '../ui/Icones'
 import { CaseForcer, LanceurTache } from '../ui/LanceurTache'
-import { BandeauProvenance, SuiviFile } from '../ui/SuiviFile'
+import { BandeauProvenance, EchecDeLot, SuiviFile } from '../ui/SuiviFile'
 import { contient, trie, useTri } from '../ui/tableau'
 
 /** Le nom de cette vue, tel que le journal et le suivi de file la nomment. */
@@ -78,6 +78,7 @@ export function VueJoueurs() {
   const [force, setForce] = useState(false)
 
   const { lot, joueurs: resultat, ecartees } = useResultatJoueurs(VUE)
+  const bilan = useBilanLot(VUE)
   const simule = useSimulation(VUE)
 
   const royaumes = royaumesDeTags(serveurs)
@@ -154,6 +155,11 @@ export function VueJoueurs() {
           lot={lot}
           ecartees={ecartees}
         />
+      ) : bilan?.rienScanne ? (
+        // UN ÉCHEC N'EST NI UNE ATTENTE NI UN VIDE (CANA-71). Sans ce branchement, un lot
+        // clos en échec gardait l'anneau de chargement et sa phrase « dans la file » — une
+        // recherche morte qui se lisait comme une recherche en cours, indéfiniment.
+        <EchecDeLot bilan={bilan} quoi="La recherche" sinon={ACCUEIL} />
       ) : lot !== null ? (
         <Chargement quoi="La recherche est dans la file — le suivi ci-dessus dit où elle en est..." />
       ) : simule !== null ? (

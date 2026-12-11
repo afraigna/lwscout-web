@@ -302,23 +302,36 @@ export function requeteRecherche(f: FiltresRecherche): Requete {
 export type RareteDoree = 'ur-etoile' | 'ur'
 export type TypeDoree = 'tous' | '1' | '2' | '3' | '4'
 
+/**
+ * L'ÉTAT DEMANDÉ AU MOTEUR — le seul des trois réglages de cet écran qui en soit un.
+ *
+ * `state` est au contrat (SCHEMA.md §2, `/tasks`) et ne vaut que `pillable` ou `all` ;
+ * « épuisée » n'est pas une valeur, c'est ce que `all` ajoute à `pillable`.
+ *
+ * ⚠️ `all` N'EST PAS SERVI PAR TOUS LES BOTS, et c'est ce qui a coûté CANA-71 : le pont
+ * local de l'APK refuse la tâche — « son extracteur ne rend que les PILLABLES » — et RIEN
+ * n'est scanné. Le daemon PC, lui, le sert. On demande donc par défaut ce qui marche
+ * partout ; on ne retire pas la capacité, parce qu'elle existe vraiment sur PC.
+ */
+export type EtatDoree = 'pillable' | 'all'
+
 export interface FiltresTaches extends AvecForce {
   royaumes: number[]
   rarete: RareteDoree
   /** Les variantes du `cfgId`. N'a de sens que sur l'UR dorée — ignoré sur l'UR★. */
   type: TypeDoree
+  /** `pillable` par défaut : le seul état que TOUS les bots savent servir. */
+  etat: EtatDoree
 }
 
 export function requeteTaches(f: FiltresTaches): Requete {
   const royaumes = f.royaumes.length ? f.royaumes : [ROYAUME_DEFAUT]
   // `/tasks` accepte PLUSIEURS royaumes d'un coup (`servers=`), contrairement à `/search`.
-  // `state=all` : l'écran n'a plus de filtre « pillable / épuisée » depuis la v3, et
-  // choisir `pillable` en douce rétrécirait le relevé sans que personne l'ait demandé.
   const ligne =
     `/tasks?` +
     parametres([
       ['servers', royaumes.join(',')],
-      ['state', 'all'],
+      ['state', f.etat],
       ['force', f.force],
     ])
 
@@ -329,6 +342,17 @@ export function requeteTaches(f: FiltresTaches): Requete {
       '`cfgId` → type du chantier sœur (lwscout-api) ; tant qu’elles ne sont pas là, ces deux ' +
       'filtres n’écartent aucune ligne, et l’écran le dit.',
   ]
+  if (f.etat === 'all') {
+    // ON FORGE CE QUI A ÉTÉ DEMANDÉ, ET ON ANNONCE LE RISQUE. Le daemon PC sert `all` ;
+    // le pont de l'APK le REFUSE et ne scanne rien (CANA-71, fond traité dans CANA-70).
+    // Le site ne peut pas savoir d'avance quel bot prendra la tâche — `bots.capabilities`
+    // porte les verbes, pas les états — donc il le dit au lieu de le deviner.
+    horsContrat.push(
+      '⚠️ `state=all` dépend DU BOT qui exécute : le daemon PC le sert, le pont local de ' +
+        'l’APK le REFUSE et rien n’est alors scanné. `state=pillable` est servi partout — ' +
+        'c’est le défaut de cet écran, et c’est ce qui intéresse (les dorées pillables).',
+    )
+  }
   if (royaumes.length > 1) {
     horsContrat.push(
       `\`/tasks\` prend \`servers=\` au pluriel : UNE tâche pour ${royaumes.length} royaumes, mais ${royaumes.length} scans de carte.`,
@@ -349,7 +373,7 @@ export function requeteTaches(f: FiltresTaches): Requete {
         'tasks',
         normalise([
           ['servers', royaumes],
-          ['state', 'all'],
+          ['state', f.etat],
           ['force', f.force],
         ]),
       ),
