@@ -70,11 +70,18 @@ export interface DemandeTache {
 
 /** Garde les valeurs utiles, et SEULEMENT elles — mais `0` en est une (`shield=0`). */
 function normalise(
-  paires: [string, string | number | number[] | null | undefined][],
+  paires: [string, string | number | boolean | number[] | null | undefined][],
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [k, v] of paires) {
     if (v === null || v === undefined) continue
+    // `force: false` n'est PAS `force: true` omis : c'est le comportement par défaut du
+    // worker. On ne pose la clé que quand elle dit quelque chose, pour que l'absence du
+    // drapeau dans `params` se lise « cache autorisé » sans ambiguïté.
+    if (typeof v === 'boolean') {
+      if (v) out[k] = true
+      continue
+    }
     if (Array.isArray(v)) {
       if (v.length > 0) out[k] = v
       continue
@@ -146,13 +153,43 @@ export type Forge = Requete | Refus
 export const estRefus = <R extends Requete>(f: R | Refus): f is Refus => 'refus' in f
 
 /** `a=b&c=d`, en sautant les valeurs vides — l'ordre est celui de l'aide du daemon. */
-function parametres(paires: [string, string | number | null | undefined][]): string {
-  const utiles = paires.filter(([, v]) => v !== null && v !== undefined && String(v) !== '')
+function parametres(paires: [string, string | number | boolean | null | undefined][]): string {
+  const utiles = paires.filter(
+    ([, v]) => v !== null && v !== undefined && v !== false && String(v) !== '',
+  )
   return utiles.map(([k, v]) => `${k}=${v}`).join('&')
 }
 
 /** « 1 requête de jeu », « 3 requêtes de jeu ». */
 const compte = (n: number) => `${n} requête${n > 1 ? 's' : ''} de jeu`
+
+// ──────────────────────────────────────────── le drapeau « forcer la recherche »
+
+/**
+ * FORCER LA RECHERCHE — « ne regarde pas le cache de la base » (CANA-67).
+ *
+ * Décoché, le worker a le droit de répondre depuis un relevé récent : la tâche revient
+ * presque tout de suite et ne coûte AUCUNE requête de jeu. Coché, elle part avec
+ * `params.force: true` et le royaume est rescanné pour de bon.
+ *
+ * ⚠️ LA CASE CHANGE LE COÛT, PAS SEULEMENT LA FRAÎCHEUR. C'est pour ça que le coût annoncé
+ * sans le drapeau est un PLAFOND — « au plus », pas « exactement » — et que la case est à
+ * côté du bouton plutôt que perdue dans les filtres : elle décide de ce qui part sur le
+ * terrain. Le journal de bas de page écrit le drapeau sur chaque ligne forgée.
+ */
+export interface AvecForce {
+  /** Coché ⟹ `force: true` dans `params`, et `force=true` sur la ligne lisible. */
+  force: boolean
+}
+
+/** Ce que le drapeau change, dit en toutes lettres sous la requête forgée. */
+function noteForce(force: boolean): string {
+  return force
+    ? '« Forcer la recherche » est COCHÉ : la tâche part avec `force: true` — le worker ne ' +
+        'regarde pas le cache de la base et rescanne le royaume. Le coût ci-dessus sera payé.'
+    : '« Forcer la recherche » est décoché : le worker peut répondre depuis un relevé récent ' +
+        'du cache, pour zéro requête de jeu. Le coût ci-dessus est donc un PLAFOND, pas une facture.'
+}
 
 // ──────────────────────────────────────────────────────── /search — la recherche
 
@@ -166,8 +203,8 @@ const compte = (n: number) => `${n} requête${n > 1 ? 's' : ''} de jeu`
  */
 export type FiltreBouclier = 'tous' | 'avec' | 'sans'
 
-export interface FiltresRecherche {
-  /** Les royaumes affichés. Plusieurs = autant de requêtes : `/search` n'en prend qu'un. */
+export interface FiltresRecherche extends AvecForce {
+  /** Les royaumes saisis en tags. Plusieurs = autant de requêtes : `/search` n'en prend qu'un. */
   royaumes: number[]
   nom: string
   /** Le tag d'alliance, tel qu'un humain le tape. Le daemon le résout en `aid`. */
@@ -179,6 +216,15 @@ export interface FiltresRecherche {
   niveauMin: string
 }
 
+/**
+ * LA FORGE DE `/search`, PARTAGÉE PAR « JOUEURS » ET « BOUCLIERS ».
+ *
+ * Depuis la v3 les deux écrans portent le même jeu de filtres — serveur, alliance, joueur,
+ * bouclier, « tombe dans », QG mini — et donc la même requête. Deux fonctions auraient
+ * divergé au premier paramètre ajouté, et l'écran des boucliers aurait fini par demander
+ * autre chose que ce qu'il affiche. Ce qui change entre les deux, c'est la MISE EN PAGE du
+ * résultat, pas la question posée au moteur.
+ */
 export function requeteRecherche(f: FiltresRecherche): Requete {
   const royaumes = f.royaumes.length ? f.royaumes : [ROYAUME_DEFAUT]
   // « sans bouclier » EST `shield=0` ; une durée max n'a de sens que sur les protégées.
@@ -192,6 +238,7 @@ export function requeteRecherche(f: FiltresRecherche): Requete {
         ['tag', f.alliance],
         ['shield', shield],
         ['lvl', f.niveauMin],
+        ['force', f.force],
       ]),
   )
 
@@ -199,7 +246,7 @@ export function requeteRecherche(f: FiltresRecherche): Requete {
   const alrank = f.alliance ? royaumes.length : 0
   const requetes = royaumes.length + alrank
 
-  const horsContrat: string[] = []
+  const horsContrat: string[] = [noteForce(f.force)]
   if (f.bouclier === 'avec') {
     horsContrat.push(
       '« Avec bouclier » n’a PAS de paramètre moteur : `/search` ne porte que `shield=N` ' +
@@ -233,57 +280,7 @@ export function requeteRecherche(f: FiltresRecherche): Requete {
           ['tag', f.alliance],
           ['shield', shield === '' ? undefined : Number(shield)],
           ['lvl', entier(f.niveauMin)],
-        ]),
-      ),
-    ),
-  }
-}
-
-// ─────────────────────────────────────────────────── /search — l'écran Boucliers
-
-export interface FiltresBoucliers {
-  royaumes: number[]
-  alliance: string
-  /** « Encore protégées » / « Toutes les bases » — un partage d'écran, pas de moteur. */
-  portee: 'protegees' | 'toutes'
-}
-
-export function requeteBoucliers(f: FiltresBoucliers): Requete {
-  const royaumes = f.royaumes.length ? f.royaumes : [ROYAUME_DEFAUT]
-  const lignes = royaumes.map(
-    (s) => `/search?` + parametres([['server', s], ['tag', f.alliance]]),
-  )
-  const alrank = f.alliance ? royaumes.length : 0
-
-  const horsContrat = [
-    '« Encore protégées » / « Toutes les bases » et le tri par heure de chute sont des gestes ' +
-      'd’ÉCRAN : la console lit `players`, elle ne relance pas de scan pour trier. Côté moteur, ' +
-      '`/search?shield=N` trie déjà par bouclier quand il est fourni.',
-  ]
-  if (royaumes.length > 1) {
-    horsContrat.push(
-      `\`/search\` ne prend qu’UN royaume : ${royaumes.length} royaumes = ${royaumes.length} scans.`,
-    )
-  }
-
-  return {
-    lignes,
-    cout: {
-      requetes: royaumes.length + alrank,
-      detail:
-        `${royaumes.length} scan(s) de carte` +
-        (alrank ? ` + ${alrank} \`al.rank\`` : ' — pas d’`al.rank` sans alliance ciblée'),
-    },
-    horsContrat,
-    // Pas de `shield=` ici : l'écran des boucliers TRIE un relevé, il ne demande pas au
-    // moteur de filtrer. Ajouter `shield=N` changerait la tâche demandée pour un geste
-    // d'affichage — et le relevé rendu ne serait plus celui qu'on croit lire.
-    taches: royaumes.map((s) =>
-      demande(
-        'search',
-        normalise([
-          ['server', s],
-          ['tag', f.alliance],
+          ['force', f.force],
         ]),
       ),
     ),
@@ -292,38 +289,49 @@ export function requeteBoucliers(f: FiltresBoucliers): Requete {
 
 // ────────────────────────────────────────────────────── /tasks — tâches secrètes
 
-export type EtatTachesEcran = 'pillables' | 'epuisees' | 'toutes'
+/**
+ * LA RARETÉ ET LE TYPE D'UNE DORÉE — ce que l'écran demande, et ce qui manque encore.
+ *
+ * ⚠️ AUCUN DES DEUX N'A DE PARAMÈTRE MOTEUR AUJOURD'HUI, et la table qui relie un `cfgId`
+ * à son type n'est pas écrite : elle arrive avec la collection `secrettasks` du chantier
+ * sœur (lwscout-api). Les deux filtres sont donc des filtres d'ÉCRAN, et tant que la table
+ * n'est pas là ils n'écartent aucune ligne — c'est écrit dans `horsContrat`, sous la
+ * requête forgée, et répété dans l'état vide de la vue. Inventer une correspondance
+ * `cfgId` → type aurait produit un filtre qui a l'air de marcher et qui ment.
+ */
+export type RareteDoree = 'ur-etoile' | 'ur'
+export type TypeDoree = 'tous' | '1' | '2' | '3' | '4'
 
-export interface FiltresTaches {
+export interface FiltresTaches extends AvecForce {
   royaumes: number[]
-  etat: EtatTachesEcran
-  /** Nom ou tag du propriétaire. Aucun paramètre moteur ne lui correspond. */
-  proprio: string
-  niveauMin: string
+  rarete: RareteDoree
+  /** Les variantes du `cfgId`. N'a de sens que sur l'UR dorée — ignoré sur l'UR★. */
+  type: TypeDoree
 }
 
 export function requeteTaches(f: FiltresTaches): Requete {
   const royaumes = f.royaumes.length ? f.royaumes : [ROYAUME_DEFAUT]
   // `/tasks` accepte PLUSIEURS royaumes d'un coup (`servers=`), contrairement à `/search`.
+  // `state=all` : l'écran n'a plus de filtre « pillable / épuisée » depuis la v3, et
+  // choisir `pillable` en douce rétrécirait le relevé sans que personne l'ait demandé.
   const ligne =
     `/tasks?` +
     parametres([
       ['servers', royaumes.join(',')],
-      ['state', f.etat === 'pillables' ? 'pillable' : 'all'],
-      ['lvl', f.niveauMin],
+      ['state', 'all'],
+      ['force', f.force],
     ])
 
-  const horsContrat: string[] = []
-  if (f.etat === 'epuisees') {
+  const horsContrat: string[] = [
+    noteForce(f.force),
+    '⚠️ `/tasks` ne porte NI rareté NI type : « UR★ / UR » et « Type 1-4 » sont des filtres ' +
+      'd’écran. La donnée qui les porte vient de la collection `secrettasks` et de la table ' +
+      '`cfgId` → type du chantier sœur (lwscout-api) ; tant qu’elles ne sont pas là, ces deux ' +
+      'filtres n’écartent aucune ligne, et l’écran le dit.',
+  ]
+  if (royaumes.length > 1) {
     horsContrat.push(
-      '`/tasks` ne connaît que `state=pillable|all` : « Épuisées » est un filtre d’écran, ' +
-        'appliqué sur le résultat de `state=all` (champ `exhausted` de chaque ligne).',
-    )
-  }
-  if (f.proprio) {
-    horsContrat.push(
-      `\`/tasks\` ne porte AUCUN filtre de propriétaire ni d’alliance : « ${f.proprio} » est ` +
-        'appliqué à l’écran, après coup, sur `owner_name` et `abbr`.',
+      `\`/tasks\` prend \`servers=\` au pluriel : UNE tâche pour ${royaumes.length} royaumes, mais ${royaumes.length} scans de carte.`,
     )
   }
 
@@ -334,15 +342,15 @@ export function requeteTaches(f: FiltresTaches): Requete {
       detail: `${royaumes.length} scan(s) de carte, un par royaume — aucune puissance chargée`,
     },
     horsContrat,
-    // UNE SEULE TÂCHE, même pour trois royaumes : `/tasks` prend `servers=` au pluriel.
+    // UNE SEULE TÂCHE, même pour dix royaumes : `/tasks` prend `servers=` au pluriel.
     // Le coût, lui, reste de un scan par royaume — c'est la ligne de coût qui le dit.
     taches: [
       demande(
         'tasks',
         normalise([
           ['servers', royaumes],
-          ['state', f.etat === 'pillables' ? 'pillable' : 'all'],
-          ['lvl', entier(f.niveauMin)],
+          ['state', 'all'],
+          ['force', f.force],
         ]),
       ),
     ],
@@ -351,14 +359,14 @@ export function requeteTaches(f: FiltresTaches): Requete {
 
 // ──────────────────────────────────────────────────────────────── /hunt — chasse
 
-export interface FiltresChasse {
+export interface FiltresChasse extends AvecForce {
   royaumes: number[]
   /** Tag d'alliance : le tag EXACT est tenté d'abord, puis repli en sous-chaîne. */
   alliance: string
   /** Nom de joueur, en sous-chaîne, accents et casse ignorés (le `_norm` du projet). */
   joueur: string
-  /** `max=N` : plafond de partages. Garde-fou anti-flood, pas un plafond d'affichage. */
-  max: string
+  /** Niveau de QG au moins. Filtre d'ÉCRAN : `/hunt` ne porte pas de `lvl`. */
+  niveauMin: string
 }
 
 /**
@@ -369,8 +377,8 @@ export interface FiltresChasse {
  * l'arbitrage du 2026-11-19 côté APK (`lanceRecherche()`), repris ici mot pour mot. Le
  * refus s'affiche ; il ne se traduit pas par une requête au rabais.
  *
- * ⚠️ Pas de « niveau mini » : il a été RETIRÉ de l'écran côté APK (on cherche une alliance
- * ou un joueur, le niveau n'y change rien) et `/hunt` ne porte de toute façon pas `lvl`.
+ * ⚠️ « QG mini » est revenu à l'écran en v3 (CANA-67) mais PAS dans la requête : `/hunt` ne
+ * porte toujours pas `lvl`. Il filtre le relevé rendu, et `horsContrat` le dit.
  */
 export function requeteChasse(f: FiltresChasse): Forge {
   if (!f.alliance.trim() && !f.joueur.trim()) {
@@ -387,20 +395,20 @@ export function requeteChasse(f: FiltresChasse): Forge {
       ['servers', royaumes.join(',')],
       ['tag', f.alliance.trim()],
       ['name', f.joueur.trim()],
-      ['max', f.max],
+      ['force', f.force],
     ])
 
-  const horsContrat: string[] = []
+  const horsContrat: string[] = [noteForce(f.force)]
   if (f.alliance.trim() && f.joueur.trim()) {
     horsContrat.push(
       'Les deux filtres se CUMULENT (ET) : le résultat est l’intersection, pas l’union ' +
         '— recette en vol CANA-33, « Wrgs » + « bi » → 4 cibles.',
     )
   }
-  if (f.max) {
+  if (f.niveauMin.trim()) {
     horsContrat.push(
-      '`max=` plafonne les PARTAGES, pas l’affichage : sans `dest`, `/hunt` rend toutes les ' +
-        'bases chassables. Le plafond ne sert que le jour où un envoi part.',
+      '`/hunt` ne porte AUCUN `lvl` : « QG mini » est appliqué à l’écran, sur le relevé rendu. ' +
+        'Le scan, lui, ramène toutes les bases sans bouclier des royaumes visés.',
     )
   }
   if (f.alliance.trim()) {
@@ -419,9 +427,6 @@ export function requeteChasse(f: FiltresChasse): Forge {
         '**aucun** `al.rank` : `/hunt` ne charge pas la puissance (contrat, pas oubli)',
     },
     horsContrat,
-    // `max=` plafonne les PARTAGES, pas l'affichage. Il n'a de sens qu'avec un `dest`, et
-    // la console n'en pose aucun en v1 : on le transmet quand même, pour que la commande
-    // écrite dans la file soit exactement celle que l'écran annonce.
     taches: [
       demande(
         'hunt',
@@ -429,7 +434,7 @@ export function requeteChasse(f: FiltresChasse): Forge {
           ['servers', royaumes],
           ['tag', f.alliance.trim()],
           ['name', f.joueur.trim()],
-          ['max', entier(f.max)],
+          ['force', f.force],
         ]),
       ),
     ],

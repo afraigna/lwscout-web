@@ -79,7 +79,7 @@ vi.mock('firebase/firestore', () => ({
 }))
 
 const { construisTache, creeTache, RefusDeFile, suisTache } = await import('./fileAttente')
-const { requeteChasse, requeteRecherche, requetePartageTache } = await import('../moteur/requetes')
+const { requeteChasse, requeteRecherche, requeteTaches, requetePartageTache } = await import('../moteur/requetes')
 
 const attendre = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const ouverte = (chemin: string) => ecoutes.find((e) => e.chemin === chemin && !e.coupee)
@@ -121,6 +121,7 @@ describe('la tâche créée est conforme au contrat, champ pour champ', () => {
     bouclier: 'tous',
     heuresMax: '4',
     niveauMin: '30',
+    force: false,
   })
 
   it('ne forge qu’une tâche par royaume, et `search` n’en prend qu’un', () => {
@@ -152,6 +153,7 @@ describe('la tâche créée est conforme au contrat, champ pour champ', () => {
       bouclier: 'sans',
       heuresMax: '',
       niveauMin: '',
+      force: false,
     })
     expect(sans.taches[0].params).toEqual({ server: 1509, shield: 0 })
   })
@@ -253,7 +255,7 @@ describe('un geste d’écriture ne crée JAMAIS de tâche', () => {
   })
 
   it('la chasse sans alliance ni joueur ne forge rien du tout (garde-fou CANA-33)', () => {
-    const f = requeteChasse({ royaumes: [1509], alliance: '', joueur: '', max: '' })
+    const f = requeteChasse({ royaumes: [1509], alliance: '', joueur: '', niveauMin: '', force: false })
     expect('refus' in f).toBe(true)
   })
 })
@@ -298,5 +300,90 @@ describe('le suivi d’une tâche', () => {
       couper()
       couper()
     }).not.toThrow()
+  })
+})
+
+// ───────────────────────── 4. le drapeau « forcer la recherche » (CANA-67)
+
+/**
+ * CE QUE CES TESTS GARDENT, ET POURQUOI ÇA VAUT UN BLOC À PART.
+ *
+ * `force` est le premier paramètre de la console qui change ce que la tâche COÛTE sur le
+ * terrain, pas ce qu'on affiche. Décoché, le worker a le droit de répondre depuis son
+ * cache : zéro requête de jeu. Coché, le royaume est rescanné pour de bon.
+ *
+ * Deux fautes sont donc possibles, et toutes deux muettes :
+ *
+ *   • poser `force: false` dans `params` — un booléen explicite là où le contrat dit
+ *     « absent = comportement par défaut » ferait écrire au worker une valeur qu'il
+ *     n'attend pas, et les règles vérifient la forme du document champ pour champ ;
+ *   • oublier le drapeau dans la ligne LISIBLE — le journal afficherait alors une requête
+ *     qui n'est pas celle qui part, et c'est exactement ce que la zone de log existe pour
+ *     empêcher.
+ */
+describe('le drapeau « forcer la recherche »', () => {
+  const avec = (force: boolean) =>
+    requeteRecherche({
+      royaumes: [1524],
+      nom: '',
+      alliance: '',
+      bouclier: 'tous',
+      heuresMax: '',
+      niveauMin: '',
+      force,
+    })
+
+  it('coché : `params.force` vaut VRAI, exactement comme le contrat le demande', () => {
+    expect(avec(true).taches[0].params).toEqual({ server: 1524, force: true })
+  })
+
+  it('décoché : la clé est ABSENTE, pas `false`', () => {
+    // « Absent » se lit « cache autorisé » sans ambiguïté ; un `false` explicite serait un
+    // treizième champ à faire accepter par les règles pour dire la même chose.
+    expect(avec(false).taches[0].params).toEqual({ server: 1524 })
+    expect('force' in avec(false).taches[0].params).toBe(false)
+  })
+
+  it('écrit le drapeau dans la ligne que le journal affiche', () => {
+    expect(avec(true).lignes[0]).toBe('/search?server=1524&force=true')
+    expect(avec(false).lignes[0]).toBe('/search?server=1524')
+  })
+
+  it('dit en toutes lettres ce que le drapeau change, dans les deux sens', () => {
+    // Le coût annoncé sans le drapeau est un PLAFOND, pas une facture : le taire
+    // laisserait croire qu'une recherche en cache coûte un scan.
+    expect(avec(true).horsContrat[0]).toContain('ne regarde pas le cache')
+    expect(avec(false).horsContrat[0]).toContain('PLAFOND')
+  })
+
+  it('suit les trois verbes, pas seulement `search`', () => {
+    const chasse = requeteChasse({
+      royaumes: [1524],
+      alliance: 'LuCi',
+      joueur: '',
+      niveauMin: '',
+      force: true,
+    })
+    const dorees = requeteTaches({ royaumes: [1550, 1551], rarete: 'ur', type: '2', force: true })
+    expect('refus' in chasse).toBe(false)
+    if (!('refus' in chasse)) expect(chasse.taches[0].params.force).toBe(true)
+    expect(dorees.taches[0].params.force).toBe(true)
+  })
+
+  it('la console accepte `force` — ce n’est pas une clé interdite', () => {
+    // `from`, `only`, `send` et `dest` sont refusés à la source ; `force` ne s'appuie sur
+    // aucune mémoire de processus et ne poste rien dans le jeu : il passe.
+    const d = construisTache(avec(true).taches[0])
+    expect(d.params).toEqual({ server: 1524, force: true })
+    expect(d.effect).toBe('read')
+    expect(d.sendIntent).toBe(false)
+  })
+
+  it('« Type 1-4 » et la rareté ne partent PAS dans la requête — ils attendent `secrettasks`', () => {
+    // Les deux filtres existent à l'écran mais aucun paramètre moteur ne les porte. Les
+    // glisser dans `params` inventerait un contrat que le worker ne sait pas lire.
+    const dorees = requeteTaches({ royaumes: [1550], rarete: 'ur', type: '3', force: false })
+    expect(dorees.taches[0].params).toEqual({ servers: [1550], state: 'all' })
+    expect(dorees.horsContrat.join(' ')).toContain('secrettasks')
   })
 })

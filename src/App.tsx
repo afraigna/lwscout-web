@@ -1,20 +1,40 @@
 /**
- * L'OSSATURE : cinq vues, une barre, et un bandeau qui ne ment pas sur la provenance.
+ * L'OSSATURE : sept vues, une barre, et un bandeau qui ne ment pas sur la provenance.
  *
  * ── LA NAVIGATION TIENT EN VINGT LIGNES, ET C'EST VOULU ─────────────────────────────
  *
  * Pas de routeur. Un `hash` (`#joueurs`, `#vs`, …) suffit pour que chaque vue ait son
  * adresse, qu'on puisse l'envoyer à quelqu'un et que le bouton « précédent » du
- * navigateur fonctionne. Une dépendance de plus pour cinq écrans serait de
+ * navigateur fonctionne. Une dépendance de plus pour sept écrans serait de
  * l'architecture pour l'architecture — et il faudra encore la mettre à jour dans six mois.
+ *
+ * ── LA BARRE A MAIGRI EN V3 (CANA-67) ───────────────────────────────────────────────
+ *
+ * Trois choses sont parties, et chacune pour une raison :
+ *
+ *   • **Les soulignés.** Les onglets étaient des `<a>` sans `text-decoration` : le
+ *     navigateur les soulignait tous. Une barre de navigation soulignée, ce n'est pas un
+ *     parti pris, c'est un oubli.
+ *   • **Les compteurs.** « Joueurs 42 » répondait à une question qu'on ne se pose pas
+ *     avant de cliquer, et il obligeait la barre à s'abonner aux joueurs ET aux bots sur
+ *     les sept écrans — une lecture Firestore permanente pour deux nombres décoratifs.
+ *   • **Deux onglets.** « État du bot » et « Réglages » ne sont pas des pages de données :
+ *     l'un dit si la machine tourne, l'autre règle la console. Ils passent à droite, en
+ *     icônes — une tête de robot dont la COULEUR porte l'état (rouge tout éteint, ambre
+ *     partiel, vert tout va bien), et une roue dentée.
+ *
+ * La tête de robot est le seul endroit de la barre qui s'abonne encore à quelque chose, et
+ * c'est assumé : savoir d'un coup d'œil qu'aucun bot ne bat vaut sa lecture.
  */
 
 import { useEffect, useState } from 'react'
 import { useModeSource, useSourceActive } from './data'
 import { useAuth } from './data/auth'
 import { emulateurFirestore, projetFirebase } from './data/firebase'
-import { useBots, useHorloge, useJoueurs } from './data/hooks'
-import { etatBouclier, SEUIL_HORS_LIGNE_MS } from './data/format'
+import { useBots, useHorloge } from './data/hooks'
+import { SEUIL_HORS_LIGNE_MS } from './data/format'
+import { IconeRobot, IconeRoue } from './ui/Icones'
+import { Toasts } from './ui/Toast'
 import { ZoneLog } from './ui/ZoneLog'
 import { VueBoucliers } from './vues/VueBoucliers'
 import { VueBots } from './vues/VueBots'
@@ -36,10 +56,15 @@ const VUES = [
 
 type Cle = (typeof VUES)[number]['cle']
 
+/** Les pages de données, dans l'ordre de la barre. Le bot et les réglages sont à droite. */
+const PAGES: readonly Cle[] = ['joueurs', 'boucliers', 'chasse', 'taches', 'vs']
+
 function cleDuHash(): Cle {
   const h = window.location.hash.replace('#', '')
-  return (VUES.find((v) => v.cle === h)?.cle ?? 'bot') as Cle
+  return (VUES.find((v) => v.cle === h)?.cle ?? 'joueurs') as Cle
 }
+
+const titreDe = (cle: Cle) => VUES.find((v) => v.cle === cle)!.titre
 
 export function App() {
   const [cle, setCle] = useState<Cle>(cleDuHash)
@@ -72,9 +97,9 @@ export function App() {
           /*
             LE BANDEAU LIVE DIT LES DEUX CHOSES QU'ON A BESOIN DE SAVOIR : d'où viennent les
             chiffres, et ce que la console peut déclencher. Depuis CANA-62 il ne dit plus
-            « lecture seule » — ce serait faux : les boutons « Lancer » créent de vraies
+            « lecture seule » — ce serait faux : les boutons de recherche créent de vraies
             tâches que des bots exécutent dans le jeu. Ce qui reste vrai, et qui doit rester
-            écrit, c'est qu'AUCUN message ne part dans le chat : le partage est simulé.
+            écrit, c'est qu'AUCUN message ne part dans le chat : le partage n'est pas branché.
           */
           <div className={`bandeau-live${emulateurFirestore() ? ' emulateur' : ''}`}>
             {emulateurFirestore() ? (
@@ -86,10 +111,10 @@ export function App() {
             ) : (
               <>
                 <strong>Données réelles</strong> — abonnement Firestore en direct sur{' '}
-                <code>{projetFirebase() ?? '(projet inconnu)'}</code>. Les boutons « Lancer »
+                <code>{projetFirebase() ?? '(projet inconnu)'}</code>. Les boutons de recherche
                 créent de <strong>vraies tâches</strong> <code>effect: "read"</code> qu’un bot
                 exécute dans le jeu ; <strong>aucun message n’est posté dans le chat</strong> —
-                le partage reste une simulation.
+                le partage n’est pas branché.
               </>
             )}
           </div>
@@ -100,19 +125,25 @@ export function App() {
           </div>
           <BadgeSource mode={mode} />
           <nav className="nav">
-            {VUES.map((v) => (
-              <a
-                key={v.cle}
-                href={`#${v.cle}`}
-                className="onglet"
-                aria-current={v.cle === cle ? 'page' : undefined}
-              >
-                {v.titre}
-                <Compteur cle={v.cle} />
+            {PAGES.map((c) => (
+              <a key={c} href={`#${c}`} className="onglet" aria-current={c === cle ? 'page' : undefined}>
+                {titreDe(c)}
               </a>
             ))}
           </nav>
-          <EtatSource />
+          <div className="nav-icones">
+            <EtatSource />
+            <TeteBot actif={cle === 'bot'} />
+            <a
+              href="#reglages"
+              className="icone-nav"
+              aria-current={cle === 'reglages' ? 'page' : undefined}
+              aria-label="Réglages"
+              title="Réglages — source des données, UID, identification."
+            >
+              <IconeRoue />
+            </a>
+          </div>
         </div>
       </header>
       <main className="contenu">
@@ -125,42 +156,61 @@ export function App() {
         l'ossature, comme le bandeau de provenance, et il est repliable mais pas fermable.
       */}
       <ZoneLog />
+      {/* Les accusés de réception des gestes de ligne — ils se superposent, ils ne poussent rien. */}
+      <Toasts />
     </div>
   )
 }
 
 /**
- * LE COMPTE À CÔTÉ DE L'ONGLET.
+ * LA TÊTE DE ROBOT — l'état des bots, en une couleur, dans la barre.
  *
- * Il répond à la question qu'on se pose avant de cliquer — « est-ce qu'il y a quelque
- * chose à voir ? ». Il ne s'affiche que quand la réponse est connue : un « 0 » pendant le
- * chargement se lirait comme « rien », ce qui n'est pas la même chose.
+ * Rouge : personne ne bat, la file n'avancera pas. Ambre : une partie des bots seulement —
+ * un bot sur deux, c'est la moitié des royaumes qu'on croit couverts et qui ne le sont
+ * pas. Vert : tous battent. La règle de vie est celle du schéma (§1.3) et elle ne se
+ * discute pas à l'affichage : **plus de 60 s sans battement = hors-ligne**, quel que soit
+ * ce que le champ `status` raconte.
+ *
+ * Gris tant que la lecture n'a rien rendu : un rouge pendant le chargement se lirait
+ * « tout est mort », ce qui n'est pas la même chose que « on ne sait pas encore ».
  */
-function Compteur({ cle }: { cle: Cle }) {
-  const maintenant = useHorloge(5000)
-  const joueurs = useJoueurs()
+function TeteBot({ actif }: { actif: boolean }) {
   const bots = useBots()
+  const maintenant = useHorloge(5000)
 
-  if (cle === 'joueurs' && joueurs.statut === 'pret') {
-    return <span className="compte">{joueurs.donnees.length}</span>
-  }
-  if (cle === 'boucliers' && joueurs.statut === 'pret') {
-    // LE MÊME COMPTE QUE CELUI DE LA VUE, et c'est la seule règle qui vaille ici : un
-    // onglet qui annonce 11 au-dessus d'un tableau qui en montre 8 produit deux chiffres
-    // qui ne se parlent pas, et on finit par chercher les trois manquants. On compte donc
-    // ce que « Encore protégées » affiche — les bases dont le bouclier n'est pas tombé.
-    const n = joueurs.donnees.filter((j) => etatBouclier(j, maintenant) !== 'tombe').length
-    return <span className="compte">{n}</span>
-  }
-  if (cle === 'bot' && bots.statut === 'pret') {
-    const vivants = bots.donnees.filter((b) => maintenant - b.lastHeartbeat <= SEUIL_HORS_LIGNE_MS)
-    return (
-      <span className="compte">
-        {vivants.length}/{bots.donnees.length}
-      </span>
-    )
-  }
-  return null
+  const liste = bots.statut === 'pret' ? bots.donnees : []
+  const vivants = liste.filter((b) => maintenant - b.lastHeartbeat <= SEUIL_HORS_LIGNE_MS).length
+  const ton =
+    bots.statut !== 'pret'
+      ? 'inconnu'
+      : vivants === 0
+        ? 'rouge'
+        : vivants === liste.length
+          ? 'vert'
+          : 'ambre'
+
+  const titre =
+    bots.statut !== 'pret'
+      ? 'État du bot — lecture en cours.'
+      : liste.length === 0
+        ? 'État du bot — aucun bot déclaré : personne ne peut prendre une tâche.'
+        : vivants === 0
+          ? `État du bot — AUCUN des ${liste.length} bot(s) ne bat depuis moins de 60 s : la file n’avancera pas.`
+          : vivants === liste.length
+            ? `État du bot — ${vivants} bot(s) sur ${liste.length} battent. Tout va bien.`
+            : `État du bot — ${vivants} bot(s) sur ${liste.length} battent seulement.`
+
+  return (
+    <a
+      href="#bot"
+      className={`icone-nav robot ${ton}`}
+      aria-current={actif ? 'page' : undefined}
+      aria-label={titre}
+      title={titre}
+    >
+      <IconeRobot />
+    </a>
+  )
 }
 
 /**
@@ -201,7 +251,7 @@ function EtatSource() {
   const mode = useModeSource()
   const auth = useAuth()
   return (
-    <span className="tertiaire" style={{ fontSize: 11, whiteSpace: 'nowrap' }} title={source.provenance}>
+    <span className="tertiaire etat-source" title={source.provenance}>
       source : {source.nom}
       {mode === 'firestore' ? (
         <>

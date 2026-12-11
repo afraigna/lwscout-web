@@ -1,4 +1,21 @@
 /**
+ * ⚠️ MODULE PARQUÉ DEPUIS CANA-67 — PLUS AUCUN ÉCRAN NE L'OUVRE.
+ *
+ * Le bouton « Partager » des tableaux est devenu INERTE et étiqueté « Beta · non branché »
+ * (`ui/BoutonsLigne.tsx`) : Canard a tranché que le partage attendrait son propre chantier
+ * d'écriture plutôt que de continuer à proposer un parcours qui n'envoie rien.
+ *
+ * Ce fichier est GARDÉ, et c'est une décision, pas un oubli : il porte la table de
+ * destination de CANA-40 — canal, UID, et le refus explicite du privé sans UID valide —
+ * qui a été discutée, écrite et recettée. La réécrire de mémoire le jour du branchement
+ * perdrait l'arbitrage le plus important du projet : « un repli silencieux d'un canal vers
+ * l'autre est la seule erreur irréversible du partage ». `requetePartageTache` et
+ * `choisisExpediteur` restent donc testés et prêts.
+ *
+ * Il ne compile aucune route vers `tasks` : `requetePartageTache` rend `taches: []`.
+ *
+ * ────────────────────────────────────────────────────────────────────────────────────
+ *
  * LE PARTAGE D'UNE DORÉE — flux en deux temps, et refus explicites. CANA-40, mot pour mot.
  *
  * ── CE N'EST PAS UN BOUTON, C'EST UN PARCOURS ───────────────────────────────────────

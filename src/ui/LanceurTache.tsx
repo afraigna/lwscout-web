@@ -17,8 +17,9 @@
  * jamais un simple bouton » — vaut d'abord pour l'écriture, mais ce qui la justifie vaut
  * ici aussi : on ne déclenche pas une action sur le terrain sans l'avoir vue écrite.
  *
- * Ce qu'il n'est PAS : un parcours pour le partage. Le partage est à effet de bord, il
- * garde son propre dialogue et reste une simulation (voir `DialoguePartage`).
+ * Ce qu'il n'est PAS : un chemin vers le partage. Le partage est à effet de bord — il
+ * poste dans le chat du jeu — et son bouton de ligne est INERTE depuis CANA-67 : il attend
+ * son chantier d'écriture (voir `BoutonPartageBeta`).
  *
  * ── LE BOUTON RESTE CLIQUABLE MÊME QUAND RIEN NE SE FORGERA ─────────────────────────
  *
@@ -35,7 +36,8 @@ import type { Bot, VerbeTache } from '../data'
 import { construisTache, RefusDeFile } from '../data/fileAttente'
 import type { DocumentTache } from '../data/fileAttente'
 import { journalise } from '../moteur/journal'
-import { lanceLot } from '../moteur/file'
+import { lanceLot, lotFini, marqueSimulation, oublieLot, useLot } from '../moteur/file'
+import { IconeLecture, IconeLoupe, IconeStop } from './Icones'
 import { coutLisible, estRefus } from '../moteur/requetes'
 import type { Forge } from '../moteur/requetes'
 
@@ -52,36 +54,75 @@ export function botsCapables(bots: Bot[], verbe: VerbeTache, maintenant: number)
   )
 }
 
+/**
+ * LE BOUTON QUI OUVRE LE RÉCAPITULATIF — en mot, en loupe, ou en triangle de lecture.
+ *
+ * ── POURQUOI UNE ICÔNE, DEPUIS LA V3 ────────────────────────────────────────────────
+ *
+ * Les quatre écrans de recherche portent le même geste au même endroit : au bout de la
+ * barre de filtres. Un libellé différent par écran — « Lancer la recherche », « Relever
+ * les boucliers », « Relever les dorées » — obligeait à relire à chaque page ce qu'on
+ * avait déjà appris. La loupe est le même signe partout ; le mot reste dans le `title` et
+ * dans l'`aria-label`, et le récapitulatif qui s'ouvre le porte en titre.
+ *
+ * ── LE SPINNER NE DÉCORE PAS ────────────────────────────────────────────────────────
+ *
+ * Tant que le lot de cette vue n'est pas clos, le bouton tourne : c'est la réponse à
+ * « est-ce que ça travaille ou est-ce que j'ai raté mon clic ? ». Il ne remplace PAS le
+ * suivi de file, qui dit lequel des trois royaumes est revenu et quel bot l'a pris — il
+ * répond juste, à l'endroit où on a cliqué, qu'il se passe quelque chose.
+ */
 export function LanceurTache({
   vue,
   verbe,
   forge,
   libelle,
+  icone,
 }: {
   vue: string
   verbe: VerbeTache
   forge: Forge
   /** « Lancer la recherche », « Lancer la chasse »… — le geste, pas le verbe technique. */
   libelle: string
+  /** `loupe` sur les écrans de recherche, `lecture` sur la chasse. Absent = bouton en mot. */
+  icone?: 'loupe' | 'lecture'
 }) {
   const live = useModeSource() === 'firestore'
   const [ouvert, setOuvert] = useState(false)
+  const enCours = useRechercheEnCours(vue)
+
+  const infobulle = live
+    ? 'Crée une tâche réelle dans la file : un bot ira scanner le jeu.'
+    : 'Mode Démo : le récapitulatif s’affiche, rien n’est créé.'
 
   return (
     <>
-      <button
-        type="button"
-        className="bouton primaire"
-        onClick={() => setOuvert(true)}
-        title={
-          live
-            ? 'Crée une tâche réelle dans la file : un bot ira scanner le jeu.'
-            : 'Mode Démo : le récapitulatif s’affiche, rien n’est créé.'
-        }
-      >
-        {libelle}
-        {!live && <span className="tertiaire"> (simulation)</span>}
-      </button>
+      {icone ? (
+        <button
+          type="button"
+          className={`bouton primaire bouton-icone${icone === 'lecture' ? ' lecture' : ''}`}
+          onClick={() => setOuvert(true)}
+          // GRISÉ PENDANT QU'UNE RECHERCHE TOURNE, et seulement là : relancer avant la
+          // réponse couperait le suivi du lot en cours (voir `lanceLot`) et ferait payer
+          // un second scan pour la même question.
+          disabled={enCours}
+          aria-label={libelle}
+          title={enCours ? 'Une recherche est déjà en vol sur cet écran.' : `${libelle} — ${infobulle}`}
+        >
+          {enCours ? (
+            <span className="anneau petit" aria-hidden />
+          ) : icone === 'lecture' ? (
+            <IconeLecture />
+          ) : (
+            <IconeLoupe />
+          )}
+        </button>
+      ) : (
+        <button type="button" className="bouton primaire" onClick={() => setOuvert(true)} title={infobulle}>
+          {libelle}
+          {!live && <span className="tertiaire"> (simulation)</span>}
+        </button>
+      )}
       {ouvert && (
         <DialogueFile
           vue={vue}
@@ -92,6 +133,66 @@ export function LanceurTache({
         />
       )}
     </>
+  )
+}
+
+/** Vrai tant qu'un lot de cette vue n'a pas rendu toutes ses réponses. */
+function useRechercheEnCours(vue: string): boolean {
+  const lot = useLot(vue)
+  return lot !== null && !lotFini(lot)
+}
+
+/**
+ * LE CARRÉ ROUGE DE LA CHASSE — il arrête le SUIVI, pas la tâche.
+ *
+ * ⚠️ LA NUANCE N'EST PAS UN DÉTAIL, et c'est pour ça qu'elle est écrite dans l'infobulle :
+ * la console ne sait pas annuler une tâche déjà posée dans `tasks` — elle n'écrit que des
+ * créations, et le statut appartient au bot. « Stop » ferme donc les abonnements et rend
+ * l'écran à son relevé habituel ; la tâche, elle, continue d'exister et un bot finira par
+ * la prendre. Un bouton qui laisserait croire à une annulation ferait relancer une chasse
+ * déjà en vol.
+ */
+export function BoutonStop({ vue }: { vue: string }) {
+  const enCours = useRechercheEnCours(vue)
+  return (
+    <button
+      type="button"
+      className="bouton bouton-icone stop"
+      disabled={!enCours}
+      aria-label="Arrêter le suivi de la chasse"
+      title={
+        enCours
+          ? 'Arrête le suivi de cette chasse. La tâche continue d’exister dans la file — c’est le suivi qui s’arrête, pas la tâche.'
+          : 'Aucune chasse en vol : rien à arrêter.'
+      }
+      onClick={() => oublieLot(vue)}
+    >
+      <IconeStop />
+    </button>
+  )
+}
+
+/**
+ * « FORCER LA RECHERCHE » — la case qui décide si le worker a le droit de lire son cache.
+ *
+ * Elle est à DROITE du bouton, pas dans la barre de filtres, et c'est volontaire : ce
+ * n'est pas un filtre, elle ne change pas ce qu'on regarde. Elle change ce que la tâche
+ * coûte sur le terrain. Le récapitulatif la répète avant l'envoi, et le journal l'écrit
+ * sur la ligne forgée (`force=true`).
+ */
+export function CaseForcer({ force, onChange }: { force: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label
+      className="case-forcer"
+      title={
+        force
+          ? 'Coché : la tâche part avec `force: true` — le worker ne regarde pas le cache de la base et rescanne le royaume.'
+          : 'Décoché : le worker peut répondre depuis un relevé récent du cache, pour zéro requête de jeu.'
+      }
+    >
+      <input type="checkbox" checked={force} onChange={(e) => onChange(e.target.checked)} />
+      Forcer la recherche
+    </label>
   )
 }
 
@@ -156,6 +257,10 @@ function DialogueFile({
           ...requete.horsContrat,
         ],
       })
+      // L'ÉCRAN DOIT SAVOIR QU'UN GESTE A EU LIEU, même quand rien n'est parti. Sans ce
+      // marqueur, « Joueurs » — qui ne charge plus rien tout seul — resterait blanc pour
+      // toujours sur le site publié, qui est justement en Démo.
+      marqueSimulation(vue)
       setEtape('simule')
       return
     }

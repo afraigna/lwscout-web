@@ -14,6 +14,19 @@
  * exactement l'index `players (server, shielded, shield)` du schéma, et c'est la seule
  * question qu'on pose à cet écran.
  *
+ * ── LES FILTRES SONT CEUX DE « JOUEURS », ET C'EST VOULU (CANA-67) ──────────────────
+ *
+ * Serveur, alliance, joueur, bouclier, « tombe dans », QG mini : le même patron sur les
+ * quatre écrans de recherche, donc la même forge (`requeteRecherche`). « Encore protégées
+ * / Toutes les bases » a disparu : c'était un troisième vocabulaire pour dire ce que le
+ * segment **Bouclier** dit déjà, et deux mots pour un même geste obligent à apprendre
+ * deux outils.
+ *
+ * ⚠️ « AVEC » N'EST PAS « PAS SANS », et la règle est celle de toute la console : une base
+ * dont on ignore tout (`shielded: null`) n'est ni l'une ni l'autre, et les deux filtres
+ * l'écartent. Elle reste visible sur « Tous », où son état s'écrit « inconnu ». Deux
+ * définitions de « protégée » selon l'écran feraient apparaître des cibles qui n'en sont pas.
+ *
  * ── DEUX PIÈGES DU SCHÉMA, TENUS ICI ────────────────────────────────────────────────
  *
  * `shield` est une heure ABSOLUE en secondes epoch, pas une durée. Et `shield` absent ne
@@ -27,12 +40,16 @@ import type { EtatBouclier } from '../data/format'
 import { useHorloge, useJoueurs } from '../data/hooks'
 import type { Etat, Joueur } from '../data'
 import { useResultatJoueurs } from '../moteur/file'
-import { requeteBoucliers } from '../moteur/requetes'
+import { requeteRecherche } from '../moteur/requetes'
+import type { FiltreBouclier } from '../moteur/requetes'
+import { royaumesDeTags } from '../moteur/royaumes'
 import { useForgeFiltres } from '../moteur/useForgeFiltres'
-import { BoutonCopier } from '../ui/BoutonCopier'
+import { BoutonCopier, TeteTableau } from '../ui/BoutonCopier'
+import { BoutonPartageBeta } from '../ui/BoutonsLigne'
 import { EnteteVue, Flux, Pilule, Vide } from '../ui/Briques'
+import { ChampServeurs } from '../ui/ChampServeurs'
 import type { Ton } from '../ui/Briques'
-import { LanceurTache } from '../ui/LanceurTache'
+import { CaseForcer, LanceurTache } from '../ui/LanceurTache'
 import { BandeauProvenance, SuiviFile } from '../ui/SuiviFile'
 import { contient } from '../ui/tableau'
 import type { Sens } from '../ui/tableau'
@@ -47,13 +64,16 @@ const TON: Record<EtatBouclier, Ton> = {
   inconnu: 'gris',
 }
 
-type Portee = 'protegees' | 'toutes'
-
 export function VueBoucliers() {
   const maintenant = useHorloge()
   const flux = useJoueurs()
-  const [portee, setPortee] = useState<Portee>('protegees')
+  const [serveurs, setServeurs] = useState<string[]>([])
   const [alliance, setAlliance] = useState('')
+  const [nom, setNom] = useState('')
+  const [bouclier, setBouclier] = useState<FiltreBouclier>('avec')
+  const [heuresMax, setHeuresMax] = useState('')
+  const [niveauMin, setNiveauMin] = useState('')
+  const [force, setForce] = useState(false)
   /**
    * LE SENS DU TRI PAR HEURE DE CHUTE.
    *
@@ -71,23 +91,36 @@ export function VueBoucliers() {
   const etatAffiche: Etat<Joueur[]> =
     resultat !== null ? { statut: 'pret', donnees: resultat, recuA: lot?.demandeA } : flux
 
-  const royaumes = useMemo(
-    () => [...new Set(tous.map((j) => j.server))].sort((a, b) => a - b),
-    [tous],
-  )
-
-  const forge = requeteBoucliers({ royaumes, alliance, portee })
+  const forge = requeteRecherche({
+    royaumes: royaumesDeTags(serveurs),
+    nom,
+    alliance,
+    bouclier,
+    heuresMax,
+    niveauMin,
+    force,
+  })
   useForgeFiltres(VUE, 'boucliers', forge)
 
   const lignes = useMemo(() => {
-    const avecEtat = tous
+    const seuilH = Number(heuresMax)
+    const niveau = Number(niveauMin)
+    const retenues = tous
       .map((j) => ({ j, etat: etatBouclier(j, maintenant) }))
-      .filter(({ j }) => contient(j.tag, alliance))
-    // « Protégées » garde aussi `inconnu` : un joueur marqué protégé dont on ignore
-    // l'heure de chute EST une base protégée. L'écarter en ferait une base libre à
-    // l'écran, ce qui est le contraire de ce que le relevé dit.
-    const retenues =
-      portee === 'toutes' ? avecEtat : avecEtat.filter(({ etat }) => etat !== 'tombe')
+      .filter(({ j, etat }) => {
+        if (!contient(j.tag, alliance)) return false
+        if (!contient(j.name, nom)) return false
+        if (niveauMin && (j.level ?? 0) < niveau) return false
+        if (bouclier === 'sans' && etat !== 'tombe') return false
+        if (bouclier === 'avec' && etat !== 'protege' && etat !== 'imminent') return false
+        // `shield=N` côté moteur : au plus N heures de bouclier restant. À l'écran, même
+        // règle, sur les seules bases dont l'heure de chute est connue.
+        if (heuresMax && bouclier !== 'sans') {
+          if (j.shield === null) return false
+          if ((j.shield * 1000 - maintenant) / 3_600_000 > seuilH) return false
+        }
+        return true
+      })
     const signe = sensChute === 'asc' ? 1 : -1
     return retenues.sort((a, b) => {
       // Les heures connues d'abord ; les inconnues en bas — elles ne sont ni plus tôt ni
@@ -97,7 +130,7 @@ export function VueBoucliers() {
       if (b.j.shield === null) return -1
       return signe * (a.j.shield - b.j.shield)
     })
-  }, [tous, portee, alliance, sensChute, maintenant])
+  }, [tous, alliance, nom, bouclier, heuresMax, niveauMin, sensChute, maintenant])
 
   const imminents = lignes.filter(({ etat }) => etat === 'imminent').length
 
@@ -109,24 +142,7 @@ export function VueBoucliers() {
       />
 
       <div className="barre-filtres">
-        <div className="segments" role="group" aria-label="Portée">
-          <button
-            type="button"
-            className="segment"
-            aria-pressed={portee === 'protegees'}
-            onClick={() => setPortee('protegees')}
-          >
-            Encore protégées
-          </button>
-          <button
-            type="button"
-            className="segment"
-            aria-pressed={portee === 'toutes'}
-            onClick={() => setPortee('toutes')}
-          >
-            Toutes les bases
-          </button>
-        </div>
+        <ChampServeurs id="b-srv" tags={serveurs} onChange={setServeurs} />
         <div className="champ">
           <label htmlFor="b-all">Alliance</label>
           <input
@@ -136,30 +152,58 @@ export function VueBoucliers() {
             placeholder="tag, sous-chaîne"
           />
         </div>
-        <div className="pousse">
-          {/*
-            `/search` SANS `shield=` : cet écran TRIE un relevé, il ne demande pas au moteur
-            de filtrer. Ajouter `shield=N` à la tâche changerait la commande demandée pour un
-            geste d'affichage, et le relevé rendu ne serait plus celui qu'on croit lire.
-          */}
-          <LanceurTache vue={VUE} verbe="search" forge={forge} libelle="Relever les boucliers" />
-          <BoutonCopier
-            quoi="bouclier"
-            entetes={['uid', 'nom', 'tag', 'royaume', 'x', 'y', 'niveau', 'puissance', 'etat', 'chute_epoch_s', 'chute_iso']}
-            lignes={lignes.map(({ j, etat }) => [
-              j.uid,
-              j.name,
-              j.tag,
-              j.server,
-              j.x,
-              j.y,
-              j.level,
-              j.power,
-              LIBELLE_BOUCLIER[etat],
-              j.shield,
-              j.shield === null ? null : new Date(j.shield * 1000).toISOString(),
-            ])}
+        <div className="champ">
+          <label htmlFor="b-nom">Joueur</label>
+          <input
+            id="b-nom"
+            value={nom}
+            onChange={(e) => setNom(e.target.value)}
+            placeholder="sous-chaîne du nom"
           />
+        </div>
+        <div className="champ">
+          <label>Bouclier</label>
+          <div className="segments" role="group" aria-label="Bouclier">
+            {(['tous', 'avec', 'sans'] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                className="segment"
+                aria-pressed={bouclier === v}
+                onClick={() => setBouclier(v)}
+              >
+                {v === 'tous' ? 'Tous' : v === 'avec' ? 'Avec' : 'Sans'}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="champ">
+          <label htmlFor="b-h">Tombe dans ≤</label>
+          <input
+            id="b-h"
+            inputMode="numeric"
+            style={{ width: 88, minWidth: 0 }}
+            // `shield=N` n'a pas de sens avec « Sans bouclier » : celui-ci EST `shield=0`.
+            disabled={bouclier === 'sans'}
+            value={bouclier === 'sans' ? '' : heuresMax}
+            onChange={(e) => setHeuresMax(e.target.value.replace(/\D/g, ''))}
+            placeholder="h"
+          />
+        </div>
+        <div className="champ">
+          <label htmlFor="b-lvl">QG mini</label>
+          <input
+            id="b-lvl"
+            inputMode="numeric"
+            style={{ width: 88, minWidth: 0 }}
+            value={niveauMin}
+            onChange={(e) => setNiveauMin(e.target.value.replace(/\D/g, ''))}
+            placeholder="niveau"
+          />
+        </div>
+        <div className="pousse actions-recherche">
+          <LanceurTache vue={VUE} verbe="search" forge={forge} libelle="Relever les boucliers" icone="loupe" />
+          <CaseForcer force={force} onChange={setForce} />
         </div>
       </div>
 
@@ -191,11 +235,11 @@ export function VueBoucliers() {
             return (
               <Vide
                 ton="ambre"
-                titre={portee === 'protegees' ? 'Aucune base protégée' : 'Aucune base ne correspond'}
+                titre={bouclier === 'avec' ? 'Aucune base protégée' : 'Aucune base ne correspond'}
                 quoi={
-                  portee === 'protegees'
-                    ? `Sur ${nombre(tousJoueurs.length)} base(s) relevée(s), aucune n’est encore sous bouclier.\nBascule sur « Toutes les bases » pour voir celles qui sont tombées.`
-                    : `Le relevé compte ${nombre(tousJoueurs.length)} base(s), mais aucune ne passe le filtre d’alliance.`
+                  bouclier === 'avec'
+                    ? `Sur ${nombre(tousJoueurs.length)} base(s) relevée(s), aucune n’est encore sous bouclier pour ces filtres.\nBascule sur « Tous » pour voir aussi celles qui sont tombées et celles dont l’état est inconnu.`
+                    : `Le relevé compte ${nombre(tousJoueurs.length)} base(s), mais aucune ne passe les filtres posés.`
                 }
               />
             )
@@ -211,6 +255,27 @@ export function VueBoucliers() {
                   maintenant={maintenant}
                 />
               )}
+              <TeteTableau
+                compte={`${nombre(lignes.length)} base(s) affichée(s) sur ${nombre(tousJoueurs.length)} relevée(s)`}
+              >
+                <BoutonCopier
+                  quoi="bouclier"
+                  entetes={['uid', 'nom', 'tag', 'royaume', 'x', 'y', 'niveau', 'puissance', 'etat', 'chute_epoch_s', 'chute_iso']}
+                  lignes={lignes.map(({ j, etat }) => [
+                    j.uid,
+                    j.name,
+                    j.tag,
+                    j.server,
+                    j.x,
+                    j.y,
+                    j.level,
+                    j.power,
+                    LIBELLE_BOUCLIER[etat],
+                    j.shield,
+                    j.shield === null ? null : new Date(j.shield * 1000).toISOString(),
+                  ])}
+                />
+              </TeteTableau>
               <div className="cadre-tableau">
                 <table className="donnees">
                   <thead>
@@ -233,6 +298,7 @@ export function VueBoucliers() {
                       </th>
                       <th className="num">Restant</th>
                       <th>Relevé</th>
+                      <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -243,9 +309,7 @@ export function VueBoucliers() {
                           <td>
                             <span className="nom">{j.name}</span>
                           </td>
-                          <td className="secondaire">
-                            {j.tag ?? <span className="tertiaire">sans alliance</span>}
-                          </td>
+                          <td className="secondaire">{j.tag ?? <span className="tertiaire">—</span>}</td>
                           <td className="num">{j.server}</td>
                           <td className="num">{position(j.x, j.y)}</td>
                           <td className="num">{j.level ?? '—'}</td>
@@ -278,6 +342,9 @@ export function VueBoucliers() {
                             {reste === null ? '—' : reste <= 0 ? `tombé ${duree(-reste)}` : duree(reste)}
                           </td>
                           <td className="secondaire">{age(j.updatedAt, maintenant)}</td>
+                          <td>
+                            <BoutonPartageBeta quoi="ce bouclier" />
+                          </td>
                         </tr>
                       )
                     })}

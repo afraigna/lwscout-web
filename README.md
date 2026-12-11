@@ -17,9 +17,24 @@ types, et c'est vérifié par le même jeu de tests.
 réelle dans le jeu ; tant que les règles de sécurité Firestore ne sont pas déployées et validées,
 rien ne s'écrit.
 
+### Ce qui change avec la v3 d'interface (CANA-67)
+
+- **La barre a maigri** : plus de soulignés, plus de compteurs dans les onglets. « État du bot »
+  et « Réglages » sont passés à droite en icônes — une **tête de robot** dont la couleur porte
+  l'état (rouge tout éteint, ambre partiel, vert tout va bien) et une **roue dentée**.
+- **Un patron commun aux quatre écrans de recherche** : champ **Serveur à tags** (un numéro,
+  Entrée, un tag ; plusieurs royaumes ; joker `X` sur les seules tâches secrètes), **loupe** qui
+  lance et tourne pendant l'attente, case **« Forcer la recherche »** (`params.force: true`),
+  **Copier** en icône au-dessus du tableau, et des gestes **par ligne**.
+- **« Joueurs » ne charge plus rien tout seul** : il s'ouvre sur un blanc qui dit quoi faire, et
+  ne peint que ce qu'une recherche a rapporté. La chasse troque la loupe contre **Lecture /
+  Stop**, chacun grisé selon l'état.
+- **« Partager » est inerte et étiqueté « Beta · non branché »** : le chemin d'écriture attend son
+  chantier. Le bouton **UID** d'une ligne de joueur copie l'uid de jeu au presse-papier.
+
 Ce qui change avec la v2 : **chaque geste montre ce qu'il déclencherait.** Les filtres forgent la
 requête du contrat moteur réel (`/search`, `/tasks`, `/hunt`), le **journal de bas de page**
-l'écrit avec son coût en requêtes de jeu, le partage d'une dorée suit le parcours en deux temps,
+l'écrit avec son coût en requêtes de jeu,
 et les réglages portent l'UID du joueur avec son indicateur d'alliance. Une requête forgée porte
 l'étiquette `[SIMULATION]` — rien ne part, dans les deux modes. Une lecture Firestore réelle porte
 `[LIVE]`, parce qu'elle, elle coûte.
@@ -103,11 +118,19 @@ src/
     requetes.ts     `/search`, `/tasks`, `/hunt` et le partage, paramètre pour paramètre,
                     avec le COÛT en requêtes de jeu et ce que le moteur ne porte PAS
     journal.ts      le magasin des lignes de journal (`[SIMULATION]`)
+    file.ts         le suivi d'un lot de tâches réelles, et le marqueur de geste simulé
+    royaumes.ts     les tags de royaume : validation, joker `X`, dépliage et son plafond
+    royaumes.test.ts  ce qu'un tag vaut et ce qu'il refuse — hors ligne
     useForgeFiltres.ts  dépose une ligne quand les filtres d'une vue changent
   reglages/
     uid.ts          l'UID du joueur : validation 16 chiffres, mémoire locale, indicateur d'alliance
-  ui/             briques partagées : pilules, états vides expliqués, tri, copie TSV,
-                  zone de journal, boîte de partage
+  ui/             briques partagées : pilules, états vides expliqués, tri, copie TSV, journal
+    Icones.tsx      les pictogrammes, en SVG inline — ni police ni paquet
+    ChampServeurs.tsx  le champ Serveur à tags, partagé par les quatre écrans de recherche
+    LanceurTache.tsx   la loupe / le triangle, la case « Forcer », le carré Stop, le récapitulatif
+    BoutonsLigne.tsx   les gestes d'une ligne : UID, et le partage non branché
+    Toast.tsx       les accusés de réception — ils se superposent, ils ne poussent rien
+    DialoguePartage.tsx  ⚠️ PARQUÉ : plus aucun écran ne l'ouvre, il garde la table CANA-40
   vues/           les sept écrans
   theme.css       la charte — palette reprise telle quelle de l'APK
 ```
@@ -153,9 +176,14 @@ Aucun fichier de `src/vues/` ni de `src/ui/` ne connaît la source : la bascule 
 
 ## Ce que le site ne fait pas, et pourquoi
 
-- **Il n'écrit rien, et il n'appelle rien.** Écrire dans `tasks` déclenche une action réelle dans
-  le jeu. Le bouton « Partager » d'une dorée ouvre un parcours qui s'arrête à une ligne de
-  journal `[SIMULATION]` — et il le dit en toutes lettres, sur le bouton comme dans la boîte.
+- **Il n'écrit QUE des tâches de lecture.** `construisTache` refuse tout le reste à la source :
+  `effect: "read"`, `sendIntent: false`, et `send` / `dest` / `from` / `only` sont rejetés avec un
+  motif lisible. Le drapeau `force` passe, lui : il ne poste rien et ne s'appuie sur aucune
+  mémoire de processus daemon.
+- **« Partager » ne part pas, et le bouton le dit.** Depuis la v3 il est INERTE et porte
+  l'étiquette « Beta · non branché » : poster dans le chat du jeu est à effet de bord, et ce
+  chemin attend son chantier. Le parcours en deux temps écrit pour CANA-40 reste au chaud dans
+  `ui/DialoguePartage.tsx`.
 - **Le flux en deux temps est déjà là** — *destination, récapitulatif, envoi* — parce qu'il est
   plus facile de le tenir dès le début que de l'ajouter après coup.
 - **Un refus ne se replie jamais.** Privé sans UID valide = refus affiché, pas un basculement

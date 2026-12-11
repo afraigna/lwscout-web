@@ -53,7 +53,19 @@ function CarteBot({ bot, maintenant, taches }: { bot: Bot; maintenant: number; t
       <div className="entete-releve" style={{ marginBottom: 10 }}>
         <div>
           <div className="nom" style={{ fontSize: 15 }}>
-            {bot.name} <span className="tag">[{bot.tag}]</span>
+            {/*
+              LE NOM ET LE TAG VIENNENT DU WORKER, ET ILS PEUVENT MANQUER.
+
+              `bots.name` / `bots.tag` sont remplis par le bot lui-même au moment du
+              heartbeat (SCHEMA.md §3). Tant que le worker ne les écrit pas — c'est le
+              chantier sœur lwscout-api — ils arrivent vides. On affiche alors « — », comme
+              partout ailleurs dans la console, et surtout PAS le botId à la place : un
+              identifiant technique glissé là où on attend un nom d'alliance se lirait
+              comme une donnée de jeu. Le jour où le worker les écrit, ils s'affichent
+              sans rien changer ici.
+            */}
+            {bot.name || <span className="tertiaire">—</span>}{' '}
+            <span className="tag">[{bot.tag || '—'}]</span>
           </div>
           <div className="tertiaire" style={{ fontSize: 11 }}>
             botId <code className="num" style={{ fontSize: 11 }}>{bot.botId}</code>
@@ -85,7 +97,12 @@ function CarteBot({ bot, maintenant, taches }: { bot: Bot; maintenant: number; t
 
         <dt>Alliance</dt>
         <dd className="texte">
-          {bot.tag} <span className="tertiaire">· allianceId {bot.allianceId.slice(0, 8)}…</span>
+          {bot.tag || <span className="tertiaire">—</span>}{' '}
+          {bot.allianceId ? (
+            <span className="tertiaire">· allianceId {bot.allianceId.slice(0, 8)}…</span>
+          ) : (
+            <span className="tertiaire">· allianceId absent</span>
+          )}
         </dd>
 
         <dt>Tâche en cours</dt>
@@ -152,7 +169,7 @@ export function VueBots() {
               {muets.length > 0 && (
                 <Avertissement ton="rouge">
                   {muets.length === 1
-                    ? `${muets[0].name} ne bat plus.`
+                    ? `${muets[0].name || muets[0].botId} ne bat plus.`
                     : `${nombre(muets.length)} bots ne battent plus.`}{' '}
                   Leurs tâches encore « en cours » sont des bails expirés : une tâche à effet de bord
                   tombée dans ce cas ne sera <strong>jamais</strong> remise en file automatiquement —

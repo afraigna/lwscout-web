@@ -27,7 +27,7 @@
  * une signature exige une constatation (CANA-52).
  */
 
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { duree, nombre, position } from '../data/format'
 import { useBots, useHorloge, useJoueurs } from '../data/hooks'
 import { choisisMode, useModeSource, useSourceActive, type ModeSource } from '../data'
@@ -53,7 +53,8 @@ export function VueReglages() {
 
   const [saisie, setSaisie] = useState(uid)
   const [dit, setDit] = useState<{ ton: 'ambre' | 'rouge' | 'vert'; texte: string } | null>(null)
-  const [royaumeChoisi, setRoyaumeChoisi] = useState<number | null>(null)
+  /** Le royaume tapé à la main. Vide = on retombe sur le candidat déduit de l'UID. */
+  const [royaumeSaisi, setRoyaumeSaisi] = useState('')
   /** L'empreinte du scan simulé : `uid@royaume`. Différente de l'actuelle = plus d'indicateur. */
   const [scanne, setScanne] = useState<string | null>(null)
 
@@ -61,22 +62,15 @@ export function VueReglages() {
   const origine = royaumeDOrigine(uid)
 
   /*
-    LE ROYAUME À SCANNER NE PEUT PAS DÉPENDRE DU RELEVÉ, et c'est nouveau.
+    LE ROYAUME À SCANNER SE TAPE, IL NE SE CHOISIT PLUS DANS UNE LISTE (CANA-67).
 
-    Tant que la liste venait des `players` déjà vus, une base VIDE ne proposait aucun
-    royaume — or c'est exactement la situation du premier scan en Live, celui qui
-    remplira la base. On ajoute donc toujours le royaume par défaut du daemon et celui
-    d'origine de l'UID : deux candidats qu'on connaît sans avoir rien scanné.
+    La liste déroulante ne proposait que les royaumes DÉJÀ vus dans `players`, plus deux
+    candidats déduits. C'est le serpent qui se mord la queue : le premier scan d'un royaume
+    inconnu — exactement celui qu'on veut lancer en Live sur une base vide — n'était pas
+    proposable. Un champ simple n'a pas ce défaut, et il n'en a pas d'autre : le royaume
+    d'origine de l'UID reste le défaut pré-rempli, et le pied du champ le rappelle.
   */
-  const royaumes = useMemo(() => {
-    const vus = joueurs.donnees.map((j) => j.server)
-    const candidats = [...vus, ROYAUME_DEFAUT, ...(origine ? [origine] : [])]
-    return [...new Set(candidats)].sort((a, b) => a - b)
-  }, [joueurs.donnees, origine])
-
-  const royaume =
-    royaumeChoisi ??
-    (origine && royaumes.includes(origine) ? origine : (royaumes[0] ?? ROYAUME_DEFAUT))
+  const royaume = Number(royaumeSaisi) || origine || ROYAUME_DEFAUT
 
   // En Live, l'identification lit le RÉSULTAT du scan qu'on vient de lancer — pas l'état
   // courant de `players`, qui peut dater d'un autre relevé ou d'un autre bot.
@@ -252,23 +246,29 @@ export function VueReglages() {
             />
           ) : (
             <>
-              <div className="champ" style={{ maxWidth: 200 }}>
+              <div className="champ" style={{ maxWidth: 240 }}>
                 <label htmlFor="r-roy">Royaume à scanner</label>
-                <select
+                <input
                   id="r-roy"
-                  value={String(royaume)}
+                  className="num"
+                  inputMode="numeric"
+                  style={{ minWidth: 0 }}
+                  value={royaumeSaisi}
+                  placeholder={String(origine ?? ROYAUME_DEFAUT)}
                   onChange={(e) => {
-                    setRoyaumeChoisi(Number(e.target.value))
+                    setRoyaumeSaisi(e.target.value.replace(/D/g, ''))
                     setScanne(null)
                   }}
-                >
-                  {royaumes.map((r) => (
-                    <option key={r} value={String(r)}>
-                      {r}
-                      {r === origine ? ' — royaume d’origine de ton UID' : ''}
-                    </option>
-                  ))}
-                </select>
+                />
+                <span className="champ-aide">
+                  {royaumeSaisi === ''
+                    ? origine
+                      ? `vide = ${origine}, le royaume d’origine de ton UID`
+                      : `vide = ${ROYAUME_DEFAUT}, le royaume par défaut du daemon`
+                    : royaume === origine
+                      ? `${royaume} — royaume d’origine de ton UID`
+                      : `le scan portera sur le royaume ${royaume}`}
+                </span>
               </div>
 
               <div className="rangee">

@@ -1,16 +1,28 @@
 /**
- * LE BOUTON « COPIER » — action secondaire, donc bouton PLAT.
+ * LE BOUTON « COPIER » — une icône, en haut à droite du tableau.
  *
- * Un bouton plein, ici, se disputerait l'œil avec les chiffres, qui sont ce qu'on vient
- * lire. Même arbitrage que `Ui.boutonPlat` dans l'APK.
+ * ── CE QUI A CHANGÉ EN V3, ET POURQUOI ──────────────────────────────────────────────
  *
- * LE RÉSULTAT SE DIT. Un bouton qui ne réagit pas invite à réappuyer ; on annonce donc le
- * nombre de lignes copiées, ET l'échec quand le navigateur refuse l'accès au
- * presse-papier (ça arrive hors contexte sécurisé).
+ * Il vivait au bout de la barre de filtres, avec sa réponse écrite à côté de lui. Il est
+ * remonté SUR le tableau qu'il copie : c'est là qu'on le cherche quand on vient de finir
+ * de lire, et ça libère la barre de filtres pour ce qui filtre vraiment. Le mot « Copier »
+ * reste dans l'`aria-label` et l'infobulle — une icône nue serait une devinette.
+ *
+ * ── LE RÉSULTAT SE DIT, MAIS PLUS EN PLACE ──────────────────────────────────────────
+ *
+ * Un message affiché sous le bouton pousserait la première ligne du tableau vers le bas,
+ * juste après un clic. Il part donc en toast (`ui/Toast.tsx`) : il se superpose, il ne
+ * déplace rien, et il dit aussi l'ÉCHEC — hors contexte sécurisé, le navigateur refuse
+ * l'accès au presse-papier, et un bouton qui ne réagit pas invite à réappuyer.
+ *
+ * Et c'est bien « Copier », pas « Exporter » ni « Partager » : c'est le verbe du
+ * connecteur PC pour ce geste exact. « Partager » dit autre chose dans ce projet — il
+ * poste dans le jeu.
  */
 
-import { useEffect, useState } from 'react'
 import { copieTsv } from './tableau'
+import { IconeCopier } from './Icones'
+import { toast } from './Toast'
 
 export function BoutonCopier({
   entetes,
@@ -31,41 +43,42 @@ export function BoutonCopier({
    */
   pluriel?: string
 }) {
-  const [dit, setDit] = useState('')
-
-  useEffect(() => {
-    if (!dit) return
-    const id = setTimeout(() => setDit(''), 3200)
-    return () => clearTimeout(id)
-  }, [dit])
-
+  const nom = lignes.length > 1 ? (pluriel ?? `${quoi}s`) : quoi
   return (
-    <span className="rangee" style={{ margin: 0, gap: 8 }}>
-      <button
-        type="button"
-        className="bouton"
-        disabled={lignes.length === 0}
-        onClick={async () => {
-          const ok = await copieTsv(entetes, lignes)
-          setDit(
-            ok
-              ? `${lignes.length} ligne(s) copiée(s) dans le presse-papier.`
-              : "Le navigateur a refusé l'accès au presse-papier — rien n'a été copié.",
-          )
-        }}
-      >
-        Copier
-      </button>
-      {dit && (
-        <span className="tertiaire" role="status">
-          {dit}
-        </span>
-      )}
-      {!dit && lignes.length > 0 && (
-        <span className="tertiaire">
-          {lignes.length} {lignes.length > 1 ? (pluriel ?? `${quoi}s`) : quoi} à l’écran
-        </span>
-      )}
-    </span>
+    <button
+      type="button"
+      className="bouton bouton-icone"
+      disabled={lignes.length === 0}
+      aria-label={`Copier les ${pluriel ?? `${quoi}s`} affichés`}
+      title={
+        lignes.length === 0
+          ? 'Rien à copier : le tableau est vide.'
+          : `Copier ${lignes.length} ${nom} au presse-papier, en TSV — exactement ce qui est à l’écran, filtre et tri compris.`
+      }
+      onClick={async () => {
+        const ok = await copieTsv(entetes, lignes)
+        if (ok) toast(`${lignes.length} ${nom} copié(s) dans le presse-papier.`)
+        else toast("Le navigateur a refusé l’accès au presse-papier — rien n’a été copié.", 'erreur')
+      }}
+    >
+      <IconeCopier />
+    </button>
+  )
+}
+
+/**
+ * LA TÊTE DU TABLEAU — le compte à gauche, les gestes à droite.
+ *
+ * Une barre à part plutôt qu'une ligne de `<thead>` : les gestes ne sont pas des colonnes,
+ * et un bouton dans un en-tête triable se cliquerait par erreur en voulant trier.
+ */
+export function TeteTableau({ compte, children }: { compte?: string; children?: React.ReactNode }) {
+  return (
+    <div className="tete-tableau">
+      {compte ? <span className="tertiaire">{compte}</span> : <span />}
+      <span className="rangee" style={{ margin: 0, gap: 6 }}>
+        {children}
+      </span>
+    </div>
   )
 }

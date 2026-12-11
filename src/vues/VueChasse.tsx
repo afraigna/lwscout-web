@@ -8,33 +8,43 @@
  * ouverte, et une cible incertaine en chasse, c'est une marche perdue. L'écran applique la
  * même règle que `etatBouclier` : seul l'état `tombe` entre ici.
  *
- * ── LE GARDE-FOU CANA-33 VIT À L'ÉCRAN ──────────────────────────────────────────────
+ * ── LE GARDE-FOU CANA-33 VIT À L'ÉCRAN, ET IL N'A PAS BOUGÉ ─────────────────────────
  *
  * Sans ALLIANCE ni JOUEUR, rien ne se forge et rien ne s'affiche — exactement l'arbitrage
  * du 2026-11-19 côté APK (« ni l'un ni l'autre : rien ne part, message affiché »). Le
  * moteur, lui, rendrait tout le royaume : c'est son contrat et il ne change pas. Afficher
  * quand même la liste complète ici reviendrait à enseigner un geste que l'APK refuse.
  *
- * ── PAS DE NIVEAU MINI, ET C'EST UN ARBITRAGE ───────────────────────────────────────
+ * ── LECTURE ET STOP, PLUTÔT QU'UNE LOUPE (CANA-67) ──────────────────────────────────
  *
- * Il a été RETIRÉ de l'écran de chasse côté APK (« on cherche une alliance ou un joueur,
- * le niveau n'y change rien ») et `/hunt` ne porte de toute façon pas de `lvl`. Ne pas le
- * réintroduire ici sous prétexte que le tableau sait trier dessus.
+ * La chasse est le seul écran dont le geste a une DURÉE qu'on veut pouvoir interrompre :
+ * elle vise plusieurs royaumes et met du temps à revenir. Le triangle vert la lance, le
+ * carré rouge arrête le suivi, et chacun se grise quand il n'a rien à faire. ⚠️ « Stop »
+ * arrête le SUIVI, pas la tâche : la console ne sait pas annuler ce qui est déjà posé dans
+ * `tasks` — c'est écrit dans l'infobulle du bouton, pas sous-entendu.
+ *
+ * ── « QG MINI » EST REVENU, MAIS IL NE PART PAS DANS LA REQUÊTE ─────────────────────
+ *
+ * `/hunt` ne porte toujours pas de `lvl` : le filtre s'applique au relevé rendu, et le
+ * journal l'écrit dans `horsContrat`. Le dire est tout l'intérêt ; le traduire en un
+ * paramètre inventé serait le contraire.
  */
 
 import { useMemo, useState } from 'react'
 import { age, etatBouclier, nombre, position, puissance } from '../data/format'
-import { useBots, useHorloge, useJoueurs } from '../data/hooks'
+import { useHorloge, useJoueurs } from '../data/hooks'
 import type { Etat, Joueur } from '../data'
 import { useResultatJoueurs } from '../moteur/file'
 import { requeteChasse } from '../moteur/requetes'
+import { royaumesDeTags } from '../moteur/royaumes'
 import { useForgeFiltres } from '../moteur/useForgeFiltres'
-import { BoutonCopier } from '../ui/BoutonCopier'
+import { BoutonCopier, TeteTableau } from '../ui/BoutonCopier'
+import { BoutonPartageBeta } from '../ui/BoutonsLigne'
 import { EnteteVue, Flux, Vide } from '../ui/Briques'
-import { LanceurTache } from '../ui/LanceurTache'
+import { ChampServeurs } from '../ui/ChampServeurs'
+import { BoutonStop, CaseForcer, LanceurTache } from '../ui/LanceurTache'
 import { BandeauProvenance, SuiviFile } from '../ui/SuiviFile'
 import { contient, trie, useTri } from '../ui/tableau'
-import { choisisExpediteur } from '../ui/DialoguePartage'
 
 /** Le nom de cette vue, tel que le journal et le suivi de file la nomment. */
 const VUE = 'Chasse'
@@ -45,12 +55,12 @@ const DESC_PAR_DEFAUT: readonly Col[] = ['level', 'power', 'updatedAt']
 export function VueChasse() {
   const maintenant = useHorloge()
   const flux = useJoueurs()
-  const bots = useBots()
   const tri = useTri<Col>('level', DESC_PAR_DEFAUT)
+  const [serveurs, setServeurs] = useState<string[]>([])
   const [alliance, setAlliance] = useState('')
   const [joueur, setJoueur] = useState('')
-  const [max, setMax] = useState('')
-  const [royaumesExclus, setRoyaumesExclus] = useState<number[]>([])
+  const [niveauMin, setNiveauMin] = useState('')
+  const [force, setForce] = useState(false)
 
   /*
     LE RÉSULTAT D'UNE CHASSE SE PEINT DANS CE TABLEAU, et c'est là que le choix de
@@ -63,26 +73,25 @@ export function VueChasse() {
   const etatAffiche: Etat<Joueur[]> =
     resultat !== null ? { statut: 'pret', donnees: resultat, recuA: lot?.demandeA } : flux
 
-  const royaumes = useMemo(
-    () => [...new Set(tous.map((j) => j.server))].sort((a, b) => a - b),
-    [tous],
-  )
-  const royaumesRetenus = royaumes.filter((r) => !royaumesExclus.includes(r))
-
-  const forge = requeteChasse({ royaumes: royaumesRetenus, alliance, joueur, max })
+  const royaumes = royaumesDeTags(serveurs)
+  const forge = requeteChasse({ royaumes, alliance, joueur, niveauMin, force })
   useForgeFiltres(VUE, 'chasse', forge)
 
   const filtreVide = !alliance.trim() && !joueur.trim()
 
   const cibles = useMemo(() => {
     if (filtreVide) return []
+    const niveau = Number(niveauMin)
     const sansBouclier = tous.filter(
       (j) =>
-        royaumesRetenus.includes(j.server) &&
+        // Aucun tag saisi = aucun royaume écarté : le champ Serveur CIBLE le scan, il ne
+        // masque pas ce qui est déjà relevé.
+        (royaumes.length === 0 || royaumes.includes(j.server)) &&
         // STRICTEMENT sans bouclier : `tombe`, et pas `inconnu`.
         etatBouclier(j, maintenant) === 'tombe' &&
         contient(j.tag, alliance) &&
-        contient(j.name, joueur),
+        contient(j.name, joueur) &&
+        (!niveauMin || (j.level ?? 0) >= niveau),
     )
     const cle = (j: Joueur): string | number | null => {
       switch (tri.colonne) {
@@ -103,12 +112,7 @@ export function VueChasse() {
       }
     }
     return trie(sansBouclier, cle, tri.sens)
-  }, [tous, alliance, joueur, filtreVide, maintenant, royaumesExclus, tri.colonne, tri.sens])
-
-  const plafond = Number(max) || 0
-  const expediteurs = royaumesRetenus
-    .map((r) => choisisExpediteur(bots.donnees, r, maintenant))
-    .filter((b): b is NonNullable<typeof b> => b !== null)
+  }, [tous, alliance, joueur, niveauMin, filtreVide, maintenant, royaumes, tri.colonne, tri.sens])
 
   const Th = ({ c, children, num }: { c: Col; children: string; num?: boolean }) => (
     <th
@@ -129,6 +133,7 @@ export function VueChasse() {
       />
 
       <div className="barre-filtres">
+        <ChampServeurs id="c-srv" tags={serveurs} onChange={setServeurs} />
         <div className="champ">
           <label htmlFor="c-all">Alliance</label>
           <input
@@ -148,59 +153,26 @@ export function VueChasse() {
           />
         </div>
         <div className="champ">
-          <label htmlFor="c-max">Nombre max</label>
+          <label htmlFor="c-lvl">QG mini</label>
           <input
-            id="c-max"
+            id="c-lvl"
             inputMode="numeric"
-            style={{ width: 96, minWidth: 0 }}
-            value={max}
-            onChange={(e) => setMax(e.target.value.replace(/\D/g, ''))}
-            placeholder="0 = tous"
+            style={{ width: 88, minWidth: 0 }}
+            value={niveauMin}
+            onChange={(e) => setNiveauMin(e.target.value.replace(/\D/g, ''))}
+            placeholder="niveau"
           />
         </div>
-        <div className="champ">
-          <label>Royaumes</label>
-          <div className="segments" role="group" aria-label="Royaumes chassés">
-            {royaumes.map((r) => (
-              <button
-                key={r}
-                type="button"
-                className="segment"
-                aria-pressed={!royaumesExclus.includes(r)}
-                onClick={() =>
-                  setRoyaumesExclus((x) =>
-                    x.includes(r) ? x.filter((v) => v !== r) : [...x, r],
-                  )
-                }
-              >
-                {r}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="pousse">
+        <div className="pousse actions-recherche">
           {/*
-            LE GARDE-FOU CANA-33 TIENT JUSQU'ICI. Le bouton reste cliquable — un bouton grisé
-            prévient sans expliquer — mais `requeteChasse` rend un REFUS sans alliance ni
-            joueur, et le récapitulatif l'affiche au lieu d'un document. Rien n'entre dans la
-            file, et le motif est écrit.
+            LE GARDE-FOU CANA-33 TIENT JUSQU'ICI. Le triangle reste cliquable — un bouton
+            grisé prévient sans expliquer — mais `requeteChasse` rend un REFUS sans alliance
+            ni joueur, et le récapitulatif l'affiche au lieu d'un document. Rien n'entre dans
+            la file, et le motif est écrit.
           */}
-          <LanceurTache vue={VUE} verbe="hunt" forge={forge} libelle="Lancer la chasse" />
-          <BoutonCopier
-            quoi="cible"
-            entetes={['uid', 'nom', 'tag', 'royaume', 'x', 'y', 'niveau', 'puissance', 'vu_a_iso']}
-            lignes={cibles.map((j) => [
-              j.uid,
-              j.name,
-              j.tag,
-              j.server,
-              j.x,
-              j.y,
-              j.level,
-              j.power,
-              new Date(j.updatedAt).toISOString(),
-            ])}
-          />
+          <LanceurTache vue={VUE} verbe="hunt" forge={forge} libelle="Lancer la chasse" icone="lecture" />
+          <BoutonStop vue={VUE} />
+          <CaseForcer force={force} onChange={setForce} />
         </div>
       </div>
 
@@ -233,7 +205,7 @@ export function VueChasse() {
                 titre="Aucune base relevée"
                 quoi={
                   'La collection `players` est vide : aucun scan n’a encore abouti.\n' +
-                  'Lance une chasse avec le bouton ci-dessus — en Live, elle entre dans la file et ' +
+                  'Lance une chasse avec le triangle vert — en Live, elle entre dans la file et ' +
                   'un bot ira scanner les royaumes.'
                 }
               />
@@ -263,6 +235,25 @@ export function VueChasse() {
                   maintenant={maintenant}
                 />
               )}
+              <TeteTableau
+                compte={`${nombre(cibles.length)} cible(s) sans bouclier sur ${nombre(tousJoueurs.length)} base(s) relevée(s)`}
+              >
+                <BoutonCopier
+                  quoi="cible"
+                  entetes={['uid', 'nom', 'tag', 'royaume', 'x', 'y', 'niveau', 'puissance', 'vu_a_iso']}
+                  lignes={cibles.map((j) => [
+                    j.uid,
+                    j.name,
+                    j.tag,
+                    j.server,
+                    j.x,
+                    j.y,
+                    j.level,
+                    j.power,
+                    new Date(j.updatedAt).toISOString(),
+                  ])}
+                />
+              </TeteTableau>
               <div className="cadre-tableau">
                 <table className="donnees">
                   <thead>
@@ -282,24 +273,17 @@ export function VueChasse() {
                         Puissance
                       </Th>
                       <Th c="updatedAt">Relevé</Th>
+                      <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {cibles.map((j, i) => (
-                      <tr
-                        key={j.uid}
-                        // AU-DELÀ DU PLAFOND, LA LIGNE S'ESTOMPE au lieu de disparaître :
-                        // `max=` ne retire pas des cibles de la carte, il limite ce qui
-                        // partirait. Les cacher ferait croire qu'elles n'existent pas.
-                        style={plafond > 0 && i >= plafond ? { opacity: 0.4 } : undefined}
-                      >
+                    {cibles.map((j) => (
+                      <tr key={j.uid}>
                         <td>
                           <span className="nom">{j.name}</span>
                           {j.country && <span className="tag"> · {j.country}</span>}
                         </td>
-                        <td className="secondaire">
-                          {j.tag ?? <span className="tertiaire">sans alliance</span>}
-                        </td>
+                        <td className="secondaire">{j.tag ?? <span className="tertiaire">—</span>}</td>
                         <td className="num">{j.server}</td>
                         <td className="num">{position(j.x, j.y)}</td>
                         <td className="num">{j.level ?? '—'}</td>
@@ -310,6 +294,9 @@ export function VueChasse() {
                           {puissance(j.power)}
                         </td>
                         <td className="secondaire">{age(j.updatedAt, maintenant)}</td>
+                        <td>
+                          <BoutonPartageBeta quoi="cette cible" />
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -320,26 +307,12 @@ export function VueChasse() {
                   {nombre(cibles.length)} cible(s) sans bouclier sur{' '}
                   {nombre(tousJoueurs.length)} base(s) relevée(s)
                 </span>
-                {plafond > 0 && cibles.length > plafond && (
-                  <span style={{ color: 'var(--warn)' }}>
-                    Plafond `max={plafond}` : {nombre(cibles.length - plafond)} ligne(s)
-                    estompée(s) — elles resteraient affichées, elles ne partiraient pas.
-                  </span>
-                )}
                 <span>
                   {/* `/hunt` NE CHARGE PAS LA PUISSANCE. Les valeurs visibles viennent d'un
                       `search` antérieur, conservé dans `players`. Le taire laisserait croire
                       que la chasse les mesure — et la facture serait fausse. */}
                   La puissance affichée vient d’un `search` antérieur : `/hunt` n’en charge
                   aucune (`al.rank` y est cassé).
-                </span>
-                <span>
-                  Expéditeur possible :{' '}
-                  {expediteurs.length === 0 ? (
-                    <span style={{ color: 'var(--err)' }}>aucun bot vivant sur ces royaumes</span>
-                  ) : (
-                    expediteurs.map((b) => `${b.name} (${b.server})`).join(', ')
-                  )}
                 </span>
               </div>
             </>

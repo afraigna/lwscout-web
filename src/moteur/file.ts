@@ -123,15 +123,55 @@ function majTache(vue: string, index: number, patch: Partial<TacheEnVol>) {
 export function oublieLot(vue: string): void {
   for (const c of coupures[vue] ?? []) c()
   delete coupures[vue]
-  if (!(vue in lots)) return
+  // Le marqueur de simulation part AVEC le lot : « Revenir à l'écran d'accueil » doit
+  // rendre l'écran au blanc qui dit quoi faire, dans les deux modes.
+  const avaitSimulation = vue in simulations
+  if (avaitSimulation) {
+    const s = { ...simulations }
+    delete s[vue]
+    simulations = s
+  }
+  if (!(vue in lots)) {
+    if (avaitSimulation) emet()
+    return
+  }
   const copie = { ...lots }
   delete copie[vue]
   lots = copie
   emet()
 }
 
+/*
+ * ── LA RECHERCHE SIMULÉE, EN DÉMO ───────────────────────────────────────────────────
+ *
+ * En Live, « est-ce que j'ai lancé une recherche ? » se lit dans le lot : il existe, donc
+ * oui. En Démo, aucune tâche n'est créée — c'est tout l'intérêt du mode — et il n'y a donc
+ * rien à regarder. Sans marqueur, l'écran Joueurs, qui ne charge plus rien tout seul,
+ * resterait blanc POUR TOUJOURS sur le site publié : la démonstration ne démontrerait plus
+ * rien, et c'est elle qu'on met en ligne.
+ *
+ * Ce marqueur dit exactement une chose : « un geste de recherche a eu lieu sur cet écran,
+ * et il était simulé ». Il ne contient aucune donnée et n'en fabrique aucune — la vue
+ * peint alors le flux de la source, avec le bandeau Démo de l'en-tête qui n'a jamais
+ * cessé de dire d'où viennent les chiffres.
+ */
+let simulations: Record<string, number> = {}
+
+/** Pose le marqueur. Appelé par le récapitulatif quand l'envoi est une simulation. */
+export function marqueSimulation(vue: string): void {
+  simulations = { ...simulations, [vue]: Date.now() }
+  emet()
+}
+
+/** L'instant du dernier geste simulé sur cette vue, ou `null` s'il n'y en a pas eu. */
+export function useSimulation(vue: string): number | null {
+  const lis = () => simulations[vue] ?? null
+  return useSyncExternalStore(abonne, lis, lis)
+}
+
 /** Coupe TOUT — utile à la bascule Démo/Live et aux tests, qui ne doivent rien se léguer. */
 export function oublieTout(): void {
+  for (const vue of Object.keys(simulations)) oublieLot(vue)
   for (const vue of Object.keys(lots)) oublieLot(vue)
   for (const vue of Object.keys(coupures)) oublieLot(vue)
 }

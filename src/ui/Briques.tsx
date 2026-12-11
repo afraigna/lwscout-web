@@ -28,14 +28,24 @@ export function Vide({
   titre,
   quoi,
   ton = 'gris',
+  icone,
 }: {
   titre: string
   quoi: string
   ton?: Ton
+  /**
+   * Un pictogramme au-dessus du titre — la loupe de « Commencez par lancer une recherche ».
+   *
+   * Il ne remplace jamais le texte : un écran vide doit se comprendre sans décoder un
+   * dessin. Il dit juste, avant la lecture, DE QUEL blanc il s’agit — un écran qui attend
+   * un geste n’a pas la même allure qu’un relevé qui n’a rien rapporté.
+   */
+  icone?: ReactNode
 }) {
   const classe = ton === 'rouge' ? 'vide rouge' : ton === 'ambre' ? 'vide ambre' : 'vide'
   return (
     <div className={classe}>
+      {icone && <div className="vide-icone" aria-hidden>{icone}</div>}
       <div className="vide-titre">{titre}</div>
       <div className="vide-quoi">{quoi}</div>
     </div>

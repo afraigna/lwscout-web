@@ -1,52 +1,62 @@
 /**
- * VUE 4 — TÂCHES SECRÈTES. Les dorées étoilées, et lesquelles sont pillables.
+ * VUE 4 — TÂCHES SECRÈTES. Les dorées, et ce qu'on sait encore d'elles.
  *
- * ── D'OÙ VIENNENT CES LIGNES, ET POURQUOI CE N'EST PAS UNE COLLECTION ───────────────
+ * ── D'OÙ VIENNENT CES LIGNES AUJOURD'HUI ────────────────────────────────────────────
  *
- * Il n'existe PAS de collection Firestore « tâches secrètes ». Ces lignes sont le
- * résultat d'une tâche `verb: "tasks"` : elles vivent dans
- * `tasks/{taskId}/result/{chunkId}.rows`, recopiées sans retouche depuis le JSON du
- * daemon (SCHEMA.md §2 ; forme exacte de `scan_tasks()`). L'écran lit donc le dernier
- * résultat abouti — et il AFFICHE de quelle tâche il parle et de quand elle date, sinon
- * personne ne peut juger si ce qu'il regarde est encore vrai.
+ * D'une tâche `verb: "tasks"` : elles vivent dans `tasks/{taskId}/result/{chunkId}.rows`,
+ * recopiées sans retouche depuis le JSON du daemon (SCHEMA.md §2 ; forme exacte de
+ * `scan_tasks()`). L'écran lit donc le dernier résultat abouti — et il AFFICHE de quelle
+ * tâche il parle et de quand elle date, sinon personne ne peut juger si ce qu'il regarde
+ * est encore vrai.
  *
- * ── LE PARTAGE EST UN PARCOURS SIMULÉ, PAS UN BOUTON QUI ENVOIE ─────────────────────
+ * ── D'OÙ ELLES VIENDRONT, ET CE QUI MANQUE (CANA-67) ────────────────────────────────
+ *
+ * La donnée des dorées déménage vers une collection dédiée, **`secrettasks`**, écrite par
+ * le worker — c'est le chantier sœur, côté `lwscout-api`. Avec elle arriveront les deux
+ * choses que cet écran demande et que personne ne sait encore rendre :
+ *
+ *   • la **rareté** — UR★ (dorée étoilée) et UR (dorée) ne sont pas la même prise ;
+ *   • le **type**, c'est-à-dire la variante du `cfgId` (1 à 4), qui n'a de sens que sur l'UR.
+ *
+ * ⚠️ LES DEUX FILTRES SONT DONC PRÉSENTS ET N'ÉCARTENT ENCORE AUCUNE LIGNE, et c'est écrit
+ * à l'écran, sous la barre de filtres, en plus du journal. L'alternative aurait été
+ * d'inventer une correspondance `cfgId` → type : un filtre qui a l'air de marcher et qui
+ * ment est pire qu'un filtre annoncé comme en attente. Le jour où la table tombe, elle
+ * s'applique dans `retenues` et l'avertissement disparaît — rien d'autre ne bouge.
+ *
+ * ── LE PARTAGE N'EST PAS BRANCHÉ, ET IL LE DIT ──────────────────────────────────────
  *
  * Partager une dorée, c'est poster dans le chat du jeu : une tâche `effect: "write"`, et
- * « rejouer n'est pas neutre » (SCHEMA.md §1.5). Les règles sont déployées et le relevé
- * (`tasks`, une LECTURE) entre désormais dans la vraie file — mais pas le partage : le
- * chemin d'écriture attend sa recette dédiée, même arbitrage que le worker v1.
- *
- * Le bouton de ligne ouvre donc toujours le parcours en deux temps — destination,
- * récapitulatif, puis un « envoi » qui dépose une ligne `[SIMULATION]` dans le journal et
- * rien d'autre. Il dit « simulation » en toutes lettres : un bouton qui a l'air d'envoyer
- * et n'envoie pas est pire qu'un bouton absent.
- *
- * ⚠️ Le bouton n'apparaît QUE sur les dorées pillables. Sur une épuisée, il n'y a rien à
- * partager : afficher un bouton grisé ferait chercher la raison du grisé.
+ * « rejouer n'est pas neutre » (SCHEMA.md §1.5). Le bouton de ligne est donc INERTE et
+ * étiqueté « Beta · non branché » (voir `BoutonPartageBeta`). Le parcours en deux temps
+ * écrit pour CANA-40 reste au chaud dans `ui/DialoguePartage.tsx` : il reprendra du
+ * service avec le chantier d'écriture, pas avant.
  */
 
 import { useMemo, useState } from 'react'
 import { age, duree, nombre, position } from '../data/format'
-import { useBots, useHorloge, useResultatTaches, useTaches } from '../data/hooks'
+import { useHorloge, useResultatTaches, useTaches } from '../data/hooks'
 import type { ChunkResultat, Etat, LigneTacheSecrete } from '../data'
 import { useChunksDuLot } from '../moteur/file'
 import { requeteTaches } from '../moteur/requetes'
-import type { EtatTachesEcran } from '../moteur/requetes'
+import type { RareteDoree, TypeDoree } from '../moteur/requetes'
+import { royaumesDeTags } from '../moteur/royaumes'
 import { useForgeFiltres } from '../moteur/useForgeFiltres'
-import { useUid } from '../reglages/uid'
-import { BoutonCopier } from '../ui/BoutonCopier'
+import { BoutonCopier, TeteTableau } from '../ui/BoutonCopier'
+import { BoutonPartageBeta } from '../ui/BoutonsLigne'
 import { EnteteVue, Flux, Pilule, Vide } from '../ui/Briques'
-import { DialoguePartage } from '../ui/DialoguePartage'
-import { LanceurTache } from '../ui/LanceurTache'
+import { ChampServeurs } from '../ui/ChampServeurs'
+import { CaseForcer, LanceurTache } from '../ui/LanceurTache'
 import { BandeauProvenance, SuiviFile } from '../ui/SuiviFile'
-import { contient, trie, useTri } from '../ui/tableau'
+import { trie, useTri } from '../ui/tableau'
 
 /** Le nom de cette vue, tel que le journal et le suivi de file la nomment. */
 const VUE = 'Tâches secrètes'
 
 type Col = 'lvl' | 'owner' | 'pos' | 'end' | 'etat'
 const DESC_PAR_DEFAUT: readonly Col[] = ['lvl', 'end']
+
+const TYPES: readonly TypeDoree[] = ['tous', '1', '2', '3', '4']
 
 /** L'état d'une dorée, dans le vocabulaire figé : pillable, épuisée, ou ni l'un ni l'autre. */
 function etatDoree(t: LigneTacheSecrete): { libelle: string; ton: 'vert' | 'gris' | 'ambre' } {
@@ -59,15 +69,11 @@ export function VueTachesSecretes() {
   const maintenant = useHorloge()
   const flux = useResultatTaches()
   const taches = useTaches()
-  const bots = useBots()
-  const { uid } = useUid()
   const tri = useTri<Col>('lvl', DESC_PAR_DEFAUT)
-  const [etat, setEtat] = useState<EtatTachesEcran>('pillables')
-  const [proprio, setProprio] = useState('')
-  const [alliance, setAlliance] = useState('')
-  const [niveauMin, setNiveauMin] = useState('')
-  /** La dorée dont on ouvre le parcours de partage. `null` = aucune boîte à l'écran. */
-  const [aPartager, setAPartager] = useState<LigneTacheSecrete | null>(null)
+  const [serveurs, setServeurs] = useState<string[]>([])
+  const [rarete, setRarete] = useState<RareteDoree>('ur-etoile')
+  const [type, setType] = useState<TypeDoree>('tous')
+  const [force, setForce] = useState(false)
 
   /*
     DEUX PROVENANCES POSSIBLES, ET ELLES NE DISENT PAS LA MÊME CHOSE.
@@ -93,27 +99,18 @@ export function VueTachesSecretes() {
   const source = affiches?.[0]
   const tacheSource = taches.donnees.find((t) => t.id === source?.taskId)
 
-  const royaumes = useMemo(
-    () => [...new Set(toutes.map((t) => t.server))].sort((a, b) => a - b),
-    [toutes],
-  )
-
-  const forge = requeteTaches({ royaumes, etat, proprio: proprio || alliance, niveauMin })
+  const forge = requeteTaches({ royaumes: royaumesDeTags(serveurs), rarete, type, force })
   useForgeFiltres(VUE, 'relevé des dorées', forge)
 
   const retenues = useMemo(() => {
-    const niveau = Number(niveauMin)
-    const filtrees = toutes.filter((t) => {
-      // « Épuisée » N'EST PAS « pas pillable ». Le champ `exhausted` dit que la tâche a
-      // été vidée ; une dorée peut n'être ni pillable ni épuisée (elle tourne encore).
-      // Les trois états restent distincts, comme dans le vocabulaire du projet.
-      if (etat === 'pillables' && !t.pillable) return false
-      if (etat === 'epuisees' && !t.exhausted) return false
-      if (!contient(t.owner_name, proprio)) return false
-      if (!contient(t.abbr, alliance)) return false
-      if (niveauMin && t.lvl < niveau) return false
-      return true
-    })
+    /*
+      ⚠️ NI LA RARETÉ NI LE TYPE N'ÉCARTENT ENCORE DE LIGNE.
+
+      La table qui relie un `cfgId` à sa rareté et à sa variante arrive avec `secrettasks`
+      (chantier sœur). Tant qu'elle n'est pas écrite, le seul filtre honnête est l'identité.
+      C'est ICI que les deux conditions s'ajouteront, et nulle part ailleurs — l'écran est
+      déjà câblé jusqu'à cette ligne.
+    */
     const cle = (t: LigneTacheSecrete): string | number | null => {
       switch (tri.colonne) {
         case 'lvl':
@@ -128,8 +125,8 @@ export function VueTachesSecretes() {
           return t.pillable ? 0 : t.exhausted ? 2 : 1
       }
     }
-    return trie(filtrees, cle, tri.sens)
-  }, [toutes, etat, proprio, alliance, niveauMin, tri.colonne, tri.sens])
+    return trie(toutes, cle, tri.sens)
+  }, [toutes, tri.colonne, tri.sens])
 
   const Th = ({ c, children, num }: { c: Col; children: string; num?: boolean }) => (
     <th
@@ -146,91 +143,74 @@ export function VueTachesSecretes() {
     <>
       <EnteteVue
         titre="Tâches secrètes"
-        quoi="Les dorées étoilées du dernier relevé, les pillables d’abord. Ce ne sont pas des documents d’une collection : ce sont les lignes du résultat d’une tâche `tasks`, recopiées sans retouche."
+        quoi="Les dorées du dernier relevé. Ce ne sont pas encore des documents d’une collection : ce sont les lignes du résultat d’une tâche `tasks`, recopiées sans retouche — en attendant `secrettasks`."
       />
 
       <div className="barre-filtres">
-        <div className="segments" role="group" aria-label="État">
-          <button
-            type="button"
-            className="segment"
-            aria-pressed={etat === 'pillables'}
-            onClick={() => setEtat('pillables')}
-          >
-            Pillables
-          </button>
-          <button
-            type="button"
-            className="segment"
-            aria-pressed={etat === 'epuisees'}
-            onClick={() => setEtat('epuisees')}
-          >
-            Épuisées
-          </button>
-          <button
-            type="button"
-            className="segment"
-            aria-pressed={etat === 'toutes'}
-            onClick={() => setEtat('toutes')}
-          >
-            Toutes
-          </button>
-        </div>
+        {/* LE JOKER N'EST PERMIS QUE SUR CET ÉCRAN : `/tasks` prend `servers=` au pluriel,
+            donc `155X` reste UNE tâche. Sur « Joueurs », il ferait dix `/search`. */}
+        <ChampServeurs id="t-srv" tags={serveurs} onChange={setServeurs} joker />
         <div className="champ">
-          <label htmlFor="t-prop">Propriétaire</label>
-          <input
-            id="t-prop"
-            value={proprio}
-            onChange={(e) => setProprio(e.target.value)}
-            placeholder="nom du joueur"
-          />
+          <label>Rareté</label>
+          <div className="segments" role="group" aria-label="Rareté">
+            <button
+              type="button"
+              className="segment"
+              aria-pressed={rarete === 'ur-etoile'}
+              onClick={() => setRarete('ur-etoile')}
+              title="Dorée étoilée — la prise rare."
+            >
+              UR★
+            </button>
+            <button
+              type="button"
+              className="segment"
+              aria-pressed={rarete === 'ur'}
+              onClick={() => setRarete('ur')}
+              title="Dorée — ses quatre variantes se distinguent par le cfgId."
+            >
+              UR
+            </button>
+          </div>
         </div>
-        <div className="champ">
-          <label htmlFor="t-all">Alliance du propriétaire</label>
-          <input
-            id="t-all"
-            value={alliance}
-            onChange={(e) => setAlliance(e.target.value)}
-            placeholder="tag, sous-chaîne"
-          />
-        </div>
-        <div className="champ">
-          <label htmlFor="t-lvl">Niveau mini</label>
-          <input
-            id="t-lvl"
-            inputMode="numeric"
-            style={{ width: 88, minWidth: 0 }}
-            value={niveauMin}
-            onChange={(e) => setNiveauMin(e.target.value.replace(/\D/g, ''))}
-            placeholder="niveau"
-          />
-        </div>
-        <div className="pousse">
+        {/* LE TYPE N'EXISTE QUE SOUS L'UR. L'afficher grisé sous l'UR★ ferait chercher la
+            raison du grisé ; il disparaît, et il revient avec son choix précédent. */}
+        {rarete === 'ur' && (
+          <div className="champ">
+            <label>Type</label>
+            <div className="segments" role="group" aria-label="Type de dorée">
+              {TYPES.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  className="segment"
+                  aria-pressed={type === v}
+                  onClick={() => setType(v)}
+                >
+                  {v === 'tous' ? 'Tous' : `Type ${v}`}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="pousse actions-recherche">
           {/*
             ⚠️ CE BOUTON RELÈVE, IL NE PARTAGE PAS. `/tasks` sans `dest` ni `send` est une
-            LECTURE (`effect: "read"`) : il scanne et rend la liste. Le partage d'une dorée,
-            lui, poste dans le chat du jeu — il garde son parcours et reste une simulation.
+            LECTURE (`effect: "read"`) : il scanne et rend la liste.
           */}
-          <LanceurTache vue={VUE} verbe="tasks" forge={forge} libelle="Relever les dorées" />
-          <BoutonCopier
-            quoi="tâche secrète"
-            pluriel="tâches secrètes"
-            entetes={['royaume', 'x', 'y', 'niveau', 'proprietaire', 'uid', 'tag', 'etat', 'fin_epoch_s', 'fin_iso', 'cfg']}
-            lignes={retenues.map((t) => [
-              t.server,
-              t.x,
-              t.y,
-              t.lvl,
-              t.owner_name,
-              t.owner_uid,
-              t.abbr,
-              etatDoree(t).libelle,
-              t.end || null,
-              t.end ? new Date(t.end * 1000).toISOString() : null,
-              t.cfg,
-            ])}
-          />
+          <LanceurTache vue={VUE} verbe="tasks" forge={forge} libelle="Relever les dorées" icone="loupe" />
+          <CaseForcer force={force} onChange={setForce} />
         </div>
+      </div>
+
+      {/* LE FILTRE EN ATTENTE SE DIT SOUS LA BARRE, pas seulement dans le journal : c'est
+          là qu'on le lit au moment où on le règle. */}
+      <div className="avertissement ambre">
+        <strong>Rareté et Type ne filtrent pas encore.</strong> La donnée qui les porte — la
+        collection <code>secrettasks</code> et la table <code>cfgId</code> → variante — vient
+        du chantier sœur <code>lwscout-api</code>. Tant qu’elle n’est pas écrite, ces deux
+        réglages partent au journal avec la requête forgée mais n’écartent aucune ligne du
+        tableau. Rien n’est inventé à leur place.
       </div>
 
       <SuiviFile vue={VUE} sinon="le dernier relevé de la base" />
@@ -243,8 +223,8 @@ export function VueTachesSecretes() {
                 ton="ambre"
                 titre="Le relevé n’a rapporté aucune dorée"
                 quoi={
-                  'La tâche a abouti et son résultat est vide : aucune tâche secrète dorée ' +
-                  'étoilée sur les royaumes scannés, pour l’état demandé.\nCe n’est pas un échec.'
+                  'La tâche a abouti et son résultat est vide : aucune tâche secrète sur les ' +
+                  'royaumes scannés.\nCe n’est pas un échec.'
                 }
               />
             ) : (
@@ -252,29 +232,12 @@ export function VueTachesSecretes() {
                 titre="Aucune tâche secrète relevée"
                 quoi={
                   'Aucune tâche `tasks` n’a encore abouti, ou la dernière n’a rien rapporté.\n' +
-                  'Lance un relevé avec le bouton ci-dessus — en Live, il entre dans la file et un ' +
-                  'bot ira scanner les royaumes.'
-                }
-              />
-            )
-          }
-          if (retenues.length === 0) {
-            return (
-              <Vide
-                ton="ambre"
-                titre={
-                  etat === 'pillables'
-                    ? 'Aucune dorée pillable'
-                    : etat === 'epuisees'
-                      ? 'Aucune dorée épuisée'
-                      : 'Aucune tâche ne correspond'
-                }
-                quoi={
-                  etat === 'pillables'
-                    ? `Le relevé compte ${nombre(toutes.length)} dorée(s) étoilée(s), mais aucune n’est pillable en ce moment.\nBascule sur « Toutes » pour voir les épuisées et les autres.`
-                    : etat === 'epuisees'
-                      ? `Le relevé compte ${nombre(toutes.length)} dorée(s), mais aucune n’est épuisée.\n« Épuisée » est un filtre d’écran : \`/tasks\` ne connaît que \`state=pillable|all\`.`
-                      : `Le relevé compte ${nombre(toutes.length)} dorée(s), mais aucune ne passe les filtres posés.`
+                  'Lance un relevé avec la loupe — en Live, il entre dans la file et un bot ira ' +
+                  'scanner les royaumes.\n' +
+                  '⚠️ Cet écran lira bientôt la collection `secrettasks`, écrite par le worker ' +
+                  '(chantier lwscout-api) : c’est elle qui portera la rareté UR★ / UR et la ' +
+                  'variante du `cfgId`. En attendant, il relit le résultat de la dernière tâche ' +
+                  '`tasks`, qui ne porte ni l’une ni l’autre.'
                 }
               />
             )
@@ -291,6 +254,28 @@ export function VueTachesSecretes() {
                   sinon="le dernier relevé de la base"
                 />
               )}
+              <TeteTableau
+                compte={`${nombre(retenues.length)} dorée(s) · ${nombre(toutes.filter((t) => t.pillable).length)} pillable(s)`}
+              >
+                <BoutonCopier
+                  quoi="tâche secrète"
+                  pluriel="tâches secrètes"
+                  entetes={['royaume', 'x', 'y', 'niveau', 'proprietaire', 'uid', 'tag', 'etat', 'fin_epoch_s', 'fin_iso', 'cfg']}
+                  lignes={retenues.map((t) => [
+                    t.server,
+                    t.x,
+                    t.y,
+                    t.lvl,
+                    t.owner_name,
+                    t.owner_uid,
+                    t.abbr,
+                    etatDoree(t).libelle,
+                    t.end || null,
+                    t.end ? new Date(t.end * 1000).toISOString() : null,
+                    t.cfg,
+                  ])}
+                />
+              </TeteTableau>
               <div className="cadre-tableau">
                 <table className="donnees">
                   <thead>
@@ -308,7 +293,7 @@ export function VueTachesSecretes() {
                       <Th c="end" num>
                         Terminée
                       </Th>
-                      <th>Partage</th>
+                      <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -337,19 +322,7 @@ export function VueTachesSecretes() {
                             {t.end ? `il y a ${duree(maintenant - t.end * 1000)}` : <span className="tertiaire">inconnue</span>}
                           </td>
                           <td>
-                            {/*
-                              RIEN SUR UNE DORÉE NON PILLABLE. Il n'y a pas de partage à
-                              proposer, et un bouton grisé ferait chercher la raison du grisé.
-                            */}
-                            {t.pillable && (
-                              <button
-                                type="button"
-                                className="bouton bouton-ligne"
-                                onClick={() => setAPartager(t)}
-                              >
-                                Partager <span className="tertiaire">(simulation)</span>
-                              </button>
-                            )}
+                            <BoutonPartageBeta quoi="cette dorée" />
                           </td>
                         </tr>
                       )
@@ -370,26 +343,11 @@ export function VueTachesSecretes() {
                     {tacheSource && <> · {tacheSource.command}</>}
                   </span>
                 )}
-                <span>
-                  « Relever » entre dans la vraie file (`effect: "read"`). « Partager »,
-                  lui, posterait dans le chat du jeu : il ouvre un récapitulatif et
-                  n’envoie rien — le chemin d’écriture attend sa recette.
-                </span>
               </div>
             </>
           )
         }}
       </Flux>
-
-      {aPartager && (
-        <DialoguePartage
-          tache={aPartager}
-          bots={bots.donnees}
-          maintenant={maintenant}
-          uidMemorise={uid}
-          onFerme={() => setAPartager(null)}
-        />
-      )}
     </>
   )
 }

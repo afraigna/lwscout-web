@@ -145,46 +145,95 @@ a {
 .nav {
   display: flex;
   gap: 2px;
-  flex: 1;
   flex-wrap: wrap;
 }
 
 /*
- * L'ONGLET ACTIF SE SIGNALE PAR SON LISERET VERT, comme dans l'APK — et pas par une
- * nuance de gris : sur fond sombre, une différence de teinte seule se discute.
+ * L'ONGLET ACTIF SE SIGNALE PAR UN FOND, PAS PAR UN TRAIT (CANA-67).
+ *
+ * Les onglets sont des `<a>` : sans `text-decoration: none`, le navigateur les soulignait
+ * tous, et une barre de navigation soulignée n'est pas un parti pris, c'est un oubli. Le
+ * liseret vert est parti avec — il tenait sa raison d'être du souligné qu'il devait
+ * surpasser. Reste un fond discret, teinté de l'accent : visible sur fond sombre, et
+ * assez sobre pour ne pas disputer l'œil aux chiffres du tableau.
  */
 .onglet {
   appearance: none;
   background: transparent;
   border: 0;
-  border-top: 2px solid transparent;
+  border-radius: var(--r);
   color: var(--dim);
   font: inherit;
-  padding: 15px 13px 14px;
+  text-decoration: none;
+  padding: 7px 12px;
   cursor: pointer;
   white-space: nowrap;
 }
 
 .onglet:hover {
   color: var(--txt);
+  background: rgba(255, 255, 255, 0.04);
 }
 
 .onglet[aria-current='page'] {
   color: var(--acc);
-  border-top-color: var(--acc);
+  background: rgba(61, 220, 132, 0.12);
   font-weight: 600;
 }
 
-.onglet .compte {
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 11px;
-  color: var(--off);
-  margin-left: 6px;
+/* ── les deux icônes de droite : état du bot, et réglages ────────────────────── */
+
+.nav-icones {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
 }
 
-.onglet[aria-current='page'] .compte {
-  color: var(--acc-d);
+.etat-source {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.icone-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r);
+  color: var(--dim);
+  text-decoration: none;
+}
+
+.icone-nav:hover {
+  color: var(--txt);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.icone-nav[aria-current='page'] {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+/*
+ * LA TÊTE DE ROBOT PORTE L'ÉTAT DANS SA COULEUR, et c'est la seule icône de la barre dans
+ * ce cas. Gris = on ne sait pas encore ; un rouge pendant le chargement se lirait « tout
+ * est mort », ce qui n'est pas la même chose.
+ */
+.icone-nav.robot.vert {
+  color: var(--acc);
+}
+
+.icone-nav.robot.ambre {
+  color: var(--warn);
+}
+
+.icone-nav.robot.rouge {
+  color: var(--err);
+}
+
+.icone-nav.robot.inconnu {
+  color: var(--off);
 }
 
 /* ── le bandeau de provenance : il ne se ferme pas ───────────────────────────── */
@@ -295,7 +344,8 @@ a {
   gap: 10px;
   align-items: flex-end;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  /* 26 px : les 12 px de respiration, plus la ligne d'aide du champ à tags, qui est hors flux. */
+  margin-bottom: 26px;
 }
 
 .champ {
@@ -1360,4 +1410,276 @@ table.donnees tbody tr.notre .nom {
 .bandeau-provenance > div {
   flex: 1;
   min-width: 0;
+}
+
+/* ════════════════════════════════════════════════════════════════════════════════
+   V3 — CANA-67 : champ serveur à tags, actions en icônes, toasts
+   ════════════════════════════════════════════════════════════════════════════════ */
+
+/* ── le champ serveur à tags ─────────────────────────────────────────────────── */
+
+/*
+ * LA BOÎTE RESSEMBLE À UN CHAMP, PARCE QUE C'EN EST UN. Les tags vivent DEDANS, avec le
+ * curseur à leur suite : séparer la zone de saisie de la liste des tags obligerait à
+ * regarder deux endroits pour savoir ce qui est visé.
+ */
+/*
+ * LE PIED DU CHAMP NE DOIT PAS DÉCALER LA BOÎTE. La barre de filtres aligne ses champs
+ * par le BAS (`align-items: flex-end`) : une ligne d'aide en flux normal sous les tags
+ * aurait remonté le champ Serveur d'une quinzaine de pixels au-dessus de tous les autres.
+ * Elle sort donc du flux, et la barre se réserve la place en dessous.
+ */
+.champ-tags {
+  min-width: 210px;
+  position: relative;
+}
+
+.champ-tags > .champ-aide,
+.champ-tags > .champ-refus {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 2px;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 4px 6px;
+  min-height: 35px;
+}
+
+.tags:focus-within {
+  border-color: var(--acc-d);
+}
+
+.tag-royaume {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(61, 220, 132, 0.14);
+  color: var(--acc);
+  border-radius: 999px;
+  padding: 2px 4px 2px 9px;
+  font-size: 12px;
+}
+
+.tag-royaume .num {
+  font-size: 12px;
+  color: inherit;
+  text-align: left;
+}
+
+.tag-retire {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.tag-retire:hover {
+  opacity: 1;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.tags-saisie {
+  flex: 1;
+  min-width: 70px;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--txt);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: left;
+  padding: 3px 2px;
+}
+
+.tags-saisie:focus {
+  outline: none;
+}
+
+.tags-saisie::placeholder {
+  color: var(--off);
+}
+
+/* Le pied d'un champ : le coût annoncé, ou le motif du refus. Jamais les deux. */
+.champ-aide {
+  font-size: 10.5px;
+  color: var(--off);
+}
+
+.champ-refus {
+  font-size: 10.5px;
+  color: var(--err);
+  max-width: 260px;
+}
+
+/* ── les actions de recherche : loupe, lecture/stop, et la case « forcer » ───── */
+
+.actions-recherche {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/*
+ * UN BOUTON D'ICÔNE EST CARRÉ ET DE LA HAUTEUR D'UN CHAMP : aligné au bas de la barre de
+ * filtres, il se vise sans réfléchir. Le mot reste dans l'infobulle et l'aria-label.
+ */
+.bouton-icone {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 35px;
+  height: 35px;
+  padding: 0;
+}
+
+.bouton.primaire.bouton-icone.lecture {
+  background: var(--acc);
+  color: var(--on-acc);
+}
+
+.bouton-icone.stop {
+  color: var(--err);
+  border-color: var(--line);
+}
+
+.bouton-icone.stop:hover:not(:disabled) {
+  border-color: var(--err);
+  color: var(--err);
+}
+
+.bouton-icone.stop:disabled {
+  color: var(--off);
+}
+
+/*
+ * LA CASE « FORCER » N'EST PAS UN FILTRE, et sa place le dit : à côté du bouton, pas dans
+ * la barre de filtres. Elle ne change pas ce qu'on regarde, elle change ce que la tâche
+ * coûte sur le terrain.
+ */
+.case-forcer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--dim);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.case-forcer input {
+  accent-color: var(--acc);
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+}
+
+.case-forcer:hover {
+  color: var(--txt);
+}
+
+/* Le petit anneau du bouton en vol — même animation que `.anneau`, à l'échelle du bouton. */
+.anneau.petit {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+}
+
+/* ── la tête de tableau : le compte à gauche, les gestes à droite ────────────── */
+
+.tete-tableau {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 6px;
+}
+
+/* ── les gestes de ligne : UID, et le partage non branché ────────────────────── */
+
+.partage-beta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.partage-beta .bouton-ligne {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/*
+ * L'ÉTIQUETTE « BETA · NON BRANCHÉ » EST AMBRE, pas grise : grise, elle aurait disparu à
+ * côté d'un bouton déjà désactivé, et c'est précisément le mot qu'il ne faut pas rater.
+ */
+.etiquette-beta {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--warn);
+  border: 1px solid rgba(224, 168, 0, 0.35);
+  border-radius: 999px;
+  padding: 1px 6px;
+}
+
+/* ── le pictogramme d'un blanc expliqué ──────────────────────────────────────── */
+
+.vide-icone {
+  color: var(--off);
+  margin-bottom: 10px;
+}
+
+/* ── les toasts : ils se superposent, ils ne poussent rien ───────────────────── */
+
+/*
+ * EN BAS À DROITE, AU-DESSUS DU JOURNAL. Le journal est collé au bas de page et porte ce
+ * qui doit se relire ; le toast accuse réception d'un geste et s'en va. Il ne doit donc
+ * ni le recouvrir durablement, ni intercepter un clic : `pointer-events: none`.
+ */
+.toasts {
+  position: fixed;
+  right: 18px;
+  bottom: 56px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast {
+  background: var(--card);
+  border: 1px solid var(--acc-d);
+  border-left: 3px solid var(--acc);
+  border-radius: var(--r);
+  color: var(--txt);
+  font-size: 12px;
+  padding: 9px 14px;
+  max-width: 360px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.toast.erreur {
+  border-color: var(--err);
+  border-left-color: var(--err);
+  color: var(--err);
 }
